@@ -1,0 +1,100 @@
+name: rendezvous
+
+on:
+  pull_request:
+    paths:
+      - "Server/**"
+      - "Assets/Scripts/Networking/Online/**"
+      - "Assets/Plugins/LiteNetLib/**"
+      - "Tools/NatTestbed/**"
+      - "infra/**"
+      - "scripts/deploy-server.sh"
+      - ".github/workflows/rendezvous.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Server/**"
+      - "Assets/Scripts/Networking/Online/**"
+      - "Assets/Plugins/LiteNetLib/**"
+      - "Tools/NatTestbed/**"
+      - "infra/**"
+      - "scripts/deploy-server.sh"
+      - ".github/workflows/rendezvous.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rendezvous-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  server-tests:
+    name: Server unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - run: dotnet test Server/Rendezvous.Tests
+
+  nat-testbed:
+    name: NAT traversal testbed
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run all NAT scenarios (cone / symmetric / same-NAT / leaky router)
+        run: Tools/NatTestbed/run-scenarios.sh
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nat-testbed-logs
+          path: Tools/NatTestbed/logs-*.txt
+
+  terraform:
+    name: Terraform checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive infra
+      - run: terraform -chdir=infra init -backend=false -input=false
+      - run: terraform -chdir=infra validate
+      - name: Offline tests (mocked provider)
+        run: terraform -chdir=infra test
+      - uses: terraform-linters/setup-tflint@v4
+      - run: tflint --chdir=infra --init && tflint --chdir=infra
+      - name: Boot the real user data in Amazon Linux 2023 (systemd container)
+        run: infra/tests/boot-test.sh
+
+  deploy:
+    name: Deploy server
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [server-tests, nat-testbed, terraform]
+    runs-on: ubuntu-latest
+    environment: production # the IAM role trusts only this environment
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC -> AWS STS, no stored AWS keys
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      RELEASES_BUCKET: ${{ vars.RELEASES_BUCKET }}
+      RELEASE_PARAMETER: ${{ vars.RELEASE_PARAMETER }}
+      AUTOSCALING_GROUP: ${{ vars.AUTOSCALING_GROUP }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Build, upload and roll out
+        run: scripts/deploy-server.sh
