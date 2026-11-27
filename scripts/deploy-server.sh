@@ -4,18 +4,19 @@
 #   scripts/deploy-server.sh            # deploys HEAD (refuses uncommitted server changes)
 #   scripts/deploy-server.sh <sha>      # re-points to an already uploaded release (rollback)
 #
-# Targets come from `terraform -chdir=infra output`, or from the environment (CI):
+# Targets come from `terraform -chdir=infra output`, or, when RELEASES_BUCKET is set (CI), from
 #   AWS_REGION, RELEASES_BUCKET, RELEASE_PARAMETER, AUTOSCALING_GROUP
 # Needs: AWS credentials, and docker or a local .NET 8 SDK.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-tf() { terraform -chdir=infra output -raw "$1"; }
-REGION=${AWS_REGION:-$(tf region)}
-BUCKET=${RELEASES_BUCKET:-$(tf releases_bucket)}
-PARAM=${RELEASE_PARAMETER:-$(tf release_parameter)}
-ASG=${AUTOSCALING_GROUP:-$(tf autoscaling_group)}
-export AWS_REGION=$REGION
+if [ -n "${RELEASES_BUCKET:-}" ]; then # CI: everything from the environment
+  REGION=$AWS_REGION BUCKET=$RELEASES_BUCKET PARAM=$RELEASE_PARAMETER ASG=$AUTOSCALING_GROUP
+else # local: everything from the applied stack (ignore a region exported by aws-vault & co.)
+  tf() { terraform -chdir=infra output -raw "$1"; }
+  REGION=$(tf region) BUCKET=$(tf releases_bucket) PARAM=$(tf release_parameter) ASG=$(tf autoscaling_group)
+fi
+export AWS_REGION=$REGION AWS_DEFAULT_REGION=$REGION
 
 if [ $# -ge 1 ]; then
   RELEASE=$1
@@ -36,7 +37,7 @@ else
     docker run --rm -v "$PWD":/src -v "$OUT":/out -w /src mcr.microsoft.com/dotnet/sdk:8.0 $PUBLISH -o /out/publish
   fi
   tar -czf "$OUT/$RELEASE.tar.gz" -C "$OUT/publish" .
-  aws s3 cp "$OUT/$RELEASE.tar.gz" "s3://$BUCKET/releases/$RELEASE.tar.gz"
+  aws s3 cp --only-show-errors "$OUT/$RELEASE.tar.gz" "s3://$BUCKET/releases/$RELEASE.tar.gz"
 fi
 
 aws ssm put-parameter --name "$PARAM" --value "$RELEASE" --overwrite >/dev/null
