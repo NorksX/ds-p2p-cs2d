@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -58,15 +59,26 @@ namespace Rendezvous
             int.TryParse(Environment.GetEnvironmentVariable(name), out int v) ? v : fallback;
     }
 
+    /// <summary>
+    /// Monotonic time for every timeout and rate limit. Wall-clock time (DateTime.UtcNow) can jump
+    /// when NTP steps the clock or a VM resyncs; a jump forward would make every registered player
+    /// look idle at once (relay answering NORELAY, lobbies expiring).
+    /// </summary>
+    public static class MonoClock
+    {
+        private static readonly Stopwatch Clock = Stopwatch.StartNew();
+        public static TimeSpan Now => Clock.Elapsed;
+    }
+
     public sealed class ClientInfo
     {
         public IPEndPoint EndPoint;
         public string PlayerId = "";
         public byte Nat;
-        public DateTime LastSeen;
+        public TimeSpan LastSeen;
         public long RelayedBytesOut;
         public double Tokens = RendezvousServer.RelayBurstBytes;
-        public DateTime TokensAt = DateTime.UtcNow;
+        public TimeSpan TokensAt = MonoClock.Now;
     }
 
     public sealed class LobbyInfo
@@ -77,7 +89,7 @@ namespace Rendezvous
         public int Players;
         public int MaxPlayers;
         public byte HostNat;
-        public DateTime LastSeen;
+        public TimeSpan LastSeen;
     }
 
     public sealed class RendezvousServer : IDisposable
@@ -93,8 +105,9 @@ namespace Rendezvous
         // household behind one NAT while capping how far a spoofed-source flood can be reflected.
         private const double ControlPerSecond = 20;
         private const double ControlBurst = 40;
-        private readonly Dictionary<IPAddress, (double tokens, DateTime at)> controlBuckets = new Dictionary<IPAddress, (double, DateTime)>();
+        private readonly Dictionary<IPAddress, (double tokens, TimeSpan at)> controlBuckets = new Dictionary<IPAddress, (double, TimeSpan)>();
         public long ControlDropped;
+        public long HostRejected;
 
         private readonly int port;
         private readonly string logPath;
@@ -108,7 +121,7 @@ namespace Rendezvous
         public readonly Dictionary<(long, long), long> RelayPairs = new Dictionary<(long, long), long>();
         public readonly List<string> RecentReports = new List<string>();
         public long ControlPackets, RelayPackets, RelayBytes, RelayDropped;
-        public readonly DateTime StartedAt = DateTime.UtcNow;
+        public readonly TimeSpan StartedAt = MonoClock.Now;
 
         public object Gate => gate;
 
@@ -233,6 +246,15 @@ namespace Rendezvous
                     {
                         Touch(sender);
                         string id = reader.GetString();
+                        if (Lobbies.TryGetValue(id, out LobbyInfo owned) && !owned.Host.Equals(sender)
+                            && MonoClock.Now - owned.LastSeen <= LobbyTimeout)
+                        {
+                            // A live lobby belongs to the endpoint that opened it. Otherwise anyone who
+                            // read its id from LIST could take it over and have joiners punch to them.
+                            HostRejected++;
+                            Log($"lobby {id}: HOST from {sender} rejected, owned by {owned.Host}");
+                            break;
+                        }
                         if (!Lobbies.TryGetValue(id, out LobbyInfo lobby))
                         {
                             lobby = new LobbyInfo { Id = id };
@@ -244,7 +266,7 @@ namespace Rendezvous
                         lobby.MaxPlayers = reader.GetInt();
                         lobby.HostNat = reader.GetByte();
                         lobby.Host = sender;
-                        lobby.LastSeen = DateTime.UtcNow;
+                        lobby.LastSeen = MonoClock.Now;
                         break;
                     }
 
@@ -342,7 +364,7 @@ namespace Rendezvous
 
             lock (gate)
             {
-                DateTime now = DateTime.UtcNow;
+                TimeSpan now = MonoClock.Now;
 
                 // Only registered clients may use the relay, and only towards registered clients:
                 // otherwise this would be an open UDP reflector anyone could aim at a victim.
@@ -396,8 +418,8 @@ namespace Rendezvous
         // Caller holds the lock.
         private bool TakeControlToken(IPAddress ip)
         {
-            DateTime now = DateTime.UtcNow;
-            (double tokens, DateTime at) b = controlBuckets.TryGetValue(ip, out var existing) ? existing : (ControlBurst, now);
+            TimeSpan now = MonoClock.Now;
+            (double tokens, TimeSpan at) b = controlBuckets.TryGetValue(ip, out var existing) ? existing : (ControlBurst, now);
             double tokens = Math.Min(ControlBurst, b.tokens + (now - b.at).TotalSeconds * ControlPerSecond);
             bool ok = tokens >= 1;
             controlBuckets[ip] = (ok ? tokens - 1 : tokens, now);
@@ -412,7 +434,7 @@ namespace Rendezvous
                 c = new ClientInfo { EndPoint = sender };
                 Clients[key] = c;
             }
-            c.LastSeen = DateTime.UtcNow;
+            c.LastSeen = MonoClock.Now;
             return c;
         }
 
@@ -441,7 +463,7 @@ namespace Rendezvous
                 Thread.Sleep(1000);
                 lock (gate)
                 {
-                    DateTime now = DateTime.UtcNow;
+                    TimeSpan now = MonoClock.Now;
                     foreach (var k in Clients.Where(kv => now - kv.Value.LastSeen > ClientTimeout).Select(kv => kv.Key).ToList())
                         Clients.Remove(k);
                     foreach (var ip in controlBuckets.Where(kv => now - kv.Value.at > ClientTimeout).Select(kv => kv.Key).ToList())
@@ -549,7 +571,7 @@ namespace Rendezvous
 
             lock (server.Gate)
             {
-                DateTime now = DateTime.UtcNow;
+                TimeSpan now = MonoClock.Now;
                 sb.Append($"<h2>Rendezvous server</h2><p>up {(now - server.StartedAt):hh\\:mm\\:ss} · control packets {server.ControlPackets} (rate-limited {server.ControlDropped}) · relayed {server.RelayPackets} packets / {server.RelayBytes / 1024.0:F1} KiB · dropped {server.RelayDropped}</p>");
 
                 sb.Append("<h3>Lobbies</h3><table><tr><th>name</th><th>host endpoint</th><th>players</th><th>host NAT</th></tr>");

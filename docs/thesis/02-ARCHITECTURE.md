@@ -160,15 +160,25 @@ the mesh, the paths already exist.
 - **Abuse resistance.** A UDP service that answers spoofable requests can be used for reflection:
   - the relay forwards only between registered endpoints, with a 256 KB/s per-sender token bucket;
   - control messages are rate-limited per source IP (20/s, burst 40);
-  - LIST replies are capped at 20 lobbies.
-  
-  Remaining weakness: registration itself has no handshake, so a spoofed `HELLO` can register a victim. The amplification is about 1×, and an alarm watches relay volume. A cookie/HMAC challenge is listed as future work.
+  - LIST replies are capped at 20 lobbies;
+  - **a live lobby belongs to the endpoint that opened it.** `HOST` or `UNHOST` for that lobby id from any other endpoint is ignored (`HostRejected`). Otherwise anyone who read the id from `LIST` could take the lobby over and have joiners punch towards them. Host migration is unaffected: a migrated host advertises a new lobby under its own id.
+
+  Remaining weakness: the source address is trusted without a handshake.
+  - A spoofed `LIST` (about 10 bytes) is answered with up to about 1 KB, aimed at the spoofed address (about 100× amplification, capped by the per-IP limit).
+  - A spoofed `HELLO` registers a victim, so the relay will forward to it.
+  - A spoofed `JOIN` makes a host send its 6 punch packets to a victim.
+
+  The fix is a return-routability check (§2.11), still to be decided.
+- **Monotonic time.** Every timeout and rate limit uses `Stopwatch`, never the wall clock. A clock step (NTP, VM resync) would otherwise make every player look idle at once, and the relay would answer `NORELAY` to registered peers. This was found in the NAT testbed when the Docker VM clock jumped 16 minutes mid-run.
 - **Status page** on `127.0.0.1:8080`, reached only through an SSM port-forwarding session.
-- **Metrics** are CloudWatch EMF lines over UDP to the local CloudWatch agent: no SDK and no credentials in the process.
+- **Metrics:** the server can emit CloudWatch EMF lines over UDP to a local CloudWatch agent (`RDV_EMF_*`), with no SDK and no credentials in the process. This is not enabled in the current stack (03 §3.6).
 
 ## 2.11 Known limitations / future work
 - **No upgrade path.** A relayed pair is never upgraded back to direct within a session.
 - **Same-LAN players via the online lobby** use hairpinning or, failing that, the relay. LAN discovery still finds them directly.
 - **No IPv6 path** yet. It would be a cheap first rung for dual-stack players.
 - **Single server.** Scaling out would need lobby-sharded relays, because both peers of a pair must use the same relay.
-- **Registration handshake** (cookie/HMAC) to remove the remaining spoofing vector.
+- **Return-routability check** to stop trusting spoofed source addresses. Options under discussion:
+  - a stateless cookie in `WELCOME` that later messages must echo (as QUIC Retry and DTLS do);
+  - replies never bigger than requests (QUIC's anti-amplification rule);
+  - control messages over a real LiteNetLib connection to the server.
