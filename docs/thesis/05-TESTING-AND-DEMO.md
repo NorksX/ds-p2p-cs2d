@@ -68,7 +68,7 @@ type.
    docker run --rm -p 7000-7001:7000-7001/udp nat-testbed:latest dotnet /app/server/Rendezvous.dll
    ```
    Start two builds with `-rendezvous 127.0.0.1`, host in one, and check that the other lists `[ONLINE] …` and joins. Loopback and LAN addresses never use the relay (it could not reach them anyway), so this tests the lobby flow, not NAT traversal.
-4. **Real internet:** deploy (03 §3.7), then test with players on different networks:
+4. **Real internet:** deploy (03 §3.8), then test with players on different networks:
    - home broadband vs. home broadband: expect **Direct**;
    - **phone hotspot** (mobile CGNAT, often symmetric): expect **Relayed** for that player;
    - two players on the same home Wi-Fi joining through the online lobby: Direct if the router hairpins, otherwise Relayed.
@@ -100,8 +100,8 @@ punchable, §1.4) makes a good evaluation chapter.
 ## 5.6 Defense demo script (about 5 minutes)
 
 **Before:**
-1. `terraform apply` the morning of the defense, then `scripts/deploy-server.sh`. The first deploy scales the ASG from 0 to 1, and the service is reachable once the NLB health check passes (about 2 minutes).
-2. Open the CloudWatch dashboard and the status page (`status_page_command`).
+1. `terraform apply` the morning of the defense, then `scripts/deploy-server.sh`. The first deploy scales the ASG from 0 to 1, and the service is reachable once the NLB health check passes (about 1 minute after launch).
+2. Open CloudWatch Logs Insights on `/rendezvous/server` and the status page (SSM port-forward to :8080, 03 §3.8).
 3. Have three machines ready: laptop on venue Wi-Fi, laptop on a **phone hotspot**, and a friend at home connecting remotely.
 
 **Live:**
