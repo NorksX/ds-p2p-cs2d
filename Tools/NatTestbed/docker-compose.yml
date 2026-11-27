@@ -1,0 +1,77 @@
+# NAT traversal testbed. Run through ./run-scenarios.sh, which sets NAT_A/NAT_B/NAT_C and the
+# profile: 'split' (Carol behind her own router) or 'same' (Carol behind Bob's router).
+#
+#   internet 198.51.100.0/24 (TEST-NET-2: looks public, never routed)
+#     rendezvous  .10
+#     router-a .2 ── lan-a 10.0.1.0/24 ── host   (Alice)
+#     router-b .3 ── lan-b 10.0.2.0/24 ── joiner (Bob)
+#     router-c .4 ── lan-c 10.0.3.0/24 ── joiner (Carol)   [or lan-b in the same-NAT scenario]
+x-image: &image
+  image: nat-testbed:latest
+
+services:
+  rendezvous:
+    <<: *image
+    build: { context: ../.., dockerfile: Tools/NatTestbed/Dockerfile }
+    command: ["dotnet", "/app/server/Rendezvous.dll"]
+    environment: { RDV_HTTP_PORT: "0", RDV_LOG: "/tmp/reports.log" }
+    networks: { internet: { ipv4_address: 198.51.100.10 } }
+
+  router-a: &router
+    <<: *image
+    command: ["/app/router.sh"]
+    cap_add: [NET_ADMIN]
+    sysctls: { net.ipv4.ip_forward: "1" }
+    environment: { MODE: "${NAT_A:-cone}", INPUT_POLICY: "${INPUT_POLICY:-drop}" }
+    networks:
+      internet: { ipv4_address: 198.51.100.2 }
+      lan-a: { ipv4_address: 10.0.1.254 }
+  router-b:
+    <<: *router
+    environment: { MODE: "${NAT_B:-cone}", INPUT_POLICY: "${INPUT_POLICY:-drop}" }
+    networks:
+      internet: { ipv4_address: 198.51.100.3 }
+      lan-b: { ipv4_address: 10.0.2.254 }
+  router-c:
+    <<: *router
+    environment: { MODE: "${NAT_C:-cone}", INPUT_POLICY: "${INPUT_POLICY:-drop}" }
+    networks:
+      internet: { ipv4_address: 198.51.100.4 }
+      lan-c: { ipv4_address: 10.0.3.254 }
+
+  alice:
+    <<: *image
+    command: ["/app/peer.sh"]
+    cap_add: [NET_ADMIN]
+    environment: { ROLE: host, NAME: Alice, GATEWAY: 10.0.1.254, START_DELAY: "2" }
+    networks: { lan-a: { ipv4_address: 10.0.1.10 } }
+    depends_on: [rendezvous, router-a]
+  bob:
+    <<: *image
+    command: ["/app/peer.sh"]
+    cap_add: [NET_ADMIN]
+    environment: { ROLE: join, NAME: Bob, GATEWAY: 10.0.2.254, START_DELAY: "4" }
+    networks: { lan-b: { ipv4_address: 10.0.2.10 } }
+    depends_on: [rendezvous, router-b]
+  carol:
+    <<: *image
+    profiles: [split]
+    command: ["/app/peer.sh"]
+    cap_add: [NET_ADMIN]
+    environment: { ROLE: join, NAME: Carol, GATEWAY: 10.0.3.254, START_DELAY: "5" }
+    networks: { lan-c: { ipv4_address: 10.0.3.10 } }
+    depends_on: [rendezvous, router-c]
+  carol-same-nat:
+    <<: *image
+    profiles: [same]
+    command: ["/app/peer.sh"]
+    cap_add: [NET_ADMIN]
+    environment: { ROLE: join, NAME: Carol, GATEWAY: 10.0.2.254, START_DELAY: "5" }
+    networks: { lan-b: { ipv4_address: 10.0.2.11 } }
+    depends_on: [rendezvous, router-b]
+
+networks:
+  internet: { ipam: { config: [{ subnet: 198.51.100.0/24 }] } }
+  lan-a: { ipam: { config: [{ subnet: 10.0.1.0/24 }] } }
+  lan-b: { ipam: { config: [{ subnet: 10.0.2.0/24 }] } }
+  lan-c: { ipam: { config: [{ subnet: 10.0.3.0/24 }] } }
