@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>$(NoWarn);CS0618;CS8632</NoWarn>
+  </PropertyGroup>
+
+  <!-- The exact files the Unity game compiles: what is tested here is what ships. -->
+  <ItemGroup>
+    <Compile Include="../../../Assets/Plugins/LiteNetLib/**/*.cs" Link="LiteNetLib/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../../Assets/Scripts/Networking/Online/OnlineProtocol.cs" Link="Shared/OnlineProtocol.cs" />
+    <Compile Include="../../../Assets/Scripts/Networking/Online/RelayLayer.cs" Link="Shared/RelayLayer.cs" />
+  </ItemGroup>
+
+</Project>
