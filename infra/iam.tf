@@ -21,8 +21,8 @@ module "instance_role" {
 
   create_inline_policy = true
   inline_policy_permissions = {
-    release_artifact = { actions = ["s3:GetObject"], resources = ["${module.releases.s3_bucket_arn}/releases/*"] }
-    release_pointer  = { actions = ["ssm:GetParameter"], resources = [aws_ssm_parameter.release.arn] }
+    ReleaseArtifact = { actions = ["s3:GetObject"], resources = ["${module.releases.s3_bucket_arn}/releases/*"] }
+    ReleasePointer  = { actions = ["ssm:GetParameter"], resources = [aws_ssm_parameter.release.arn] }
   }
 }
 
@@ -53,13 +53,13 @@ module "deploy_role" {
 
   create_inline_policy = true
   inline_policy_permissions = {
-    upload_release = { actions = ["s3:PutObject"], resources = ["${module.releases.s3_bucket_arn}/releases/*"] }
-    point_release  = { actions = ["ssm:PutParameter", "ssm:GetParameter"], resources = [aws_ssm_parameter.release.arn] }
-    roll_instances = {
+    UploadRelease = { actions = ["s3:PutObject"], resources = ["${module.releases.s3_bucket_arn}/releases/*"] }
+    PointRelease  = { actions = ["ssm:PutParameter", "ssm:GetParameter"], resources = [aws_ssm_parameter.release.arn] }
+    RollInstances = {
       actions   = ["autoscaling:StartInstanceRefresh", "autoscaling:SetDesiredCapacity"]
       resources = [module.asg.autoscaling_group_arn]
     }
-    describe = {
+    Describe = {
       actions   = ["autoscaling:DescribeAutoScalingGroups", "autoscaling:DescribeInstanceRefreshes"]
       resources = ["*"]
     }
