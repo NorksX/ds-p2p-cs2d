@@ -57,6 +57,9 @@ public class ServerBrowserUI : MonoBehaviour
     {
         if (LanDiscovery.Instance != null)
             LanDiscovery.Instance.Refresh();
+
+        if (OnlineLobby.Instance != null && OnlineLobby.Instance.IsActive)
+            OnlineLobby.Instance.RequestList();
     }
 
     private void Update()
@@ -75,12 +78,20 @@ public class ServerBrowserUI : MonoBehaviour
 
     private void Rebuild()
     {
-        if (listRoot == null || rowTemplate == null || LanDiscovery.Instance == null)
+        if (listRoot == null || rowTemplate == null)
             return;
 
         shown.Clear();
-        foreach (var host in LanDiscovery.Instance.Hosts)
-            shown.Add(host);
+        if (LanDiscovery.Instance != null)
+        {
+            foreach (var host in LanDiscovery.Instance.Hosts)
+                shown.Add(host);
+        }
+        if (OnlineLobby.Instance != null)
+        {
+            foreach (var host in OnlineLobby.Instance.Hosts)
+                shown.Add(host);
+        }
 
         while (rows.Count < shown.Count)
         {
@@ -100,9 +111,12 @@ public class ServerBrowserUI : MonoBehaviour
 
             TMP_Text label = rows[i].GetComponentInChildren<TMP_Text>(true);
             if (label != null)
+            {
+                string where = host.IsOnline ? $"[ONLINE] {host.name}" : $"[LAN] {host.Endpoint}";
                 label.text = host.IsFull
-                    ? $"{host.Endpoint}   {host.players}/{host.maxPlayers}  FULL"
-                    : $"{host.Endpoint}   {host.players}/{host.maxPlayers}";
+                    ? $"{where}   {host.players}/{host.maxPlayers}  FULL"
+                    : $"{where}   {host.players}/{host.maxPlayers}";
+            }
 
             Button button = rows[i].GetComponent<Button>();
             if (button != null)
@@ -113,7 +127,7 @@ public class ServerBrowserUI : MonoBehaviour
                 // appear and disappear, so a stale listener would join the wrong game.
                 button.onClick.RemoveAllListeners();
                 DiscoveredHost captured = host;
-                button.onClick.AddListener(() => JoinEndpoint(captured.address, captured.port));
+                button.onClick.AddListener(() => JoinHost(captured));
             }
         }
 
@@ -140,6 +154,20 @@ public class ServerBrowserUI : MonoBehaviour
         }
 
         JoinEndpoint(address, port);
+    }
+
+    private void JoinHost(DiscoveredHost host)
+    {
+        if (host.IsOnline && OnlineLobby.Instance != null)
+        {
+            // Internet lobby: go through the rendezvous server so the host punches towards us.
+            OnlineLobby.Instance.Join(host);
+            if (browserPanel != null)
+                browserPanel.SetActive(false);
+            return;
+        }
+
+        JoinEndpoint(host.address, host.port);
     }
 
     private void JoinEndpoint(string address, int port)

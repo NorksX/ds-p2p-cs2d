@@ -14,6 +14,12 @@ public struct DiscoveredHost
     public int maxPlayers;
     public float lastSeen;
 
+    // Internet lobbies only (OnlineLobby); null/0 for LAN hosts.
+    public string lobbyId;
+    public string name;
+    public byte hostNat;
+
+    public bool IsOnline => !string.IsNullOrEmpty(lobbyId);
     public bool IsFull => players >= maxPlayers;
     public string Endpoint => $"{address}:{port}";
 }

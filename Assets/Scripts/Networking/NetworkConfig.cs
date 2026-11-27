@@ -11,6 +11,13 @@ public class NetworkConfig : ScriptableObject
     [Tooltip("Default port for P2P game connections, overridable per-host in the UI")]
     public int gamePort = 7777;
 
+    [Header("Online (rendezvous / relay server)")]
+    [Tooltip("Hostname or IP of the rendezvous server. Empty = LAN only. Overridable with -rendezvous host[:port]")]
+    public string rendezvousHost = "";
+
+    [Tooltip("UDP port of the rendezvous server (port+1 is its NAT probe port)")]
+    public int rendezvousPort = 7000;
+
     [Header("Timing")]
     [Tooltip("How often the host rebroadcasts the roster (milliseconds)")]
     public int fullStateInterval = 500;

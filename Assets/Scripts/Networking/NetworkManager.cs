@@ -55,6 +55,14 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     public string CurrentHostId => currentHostId;
     public NetworkConfig Config => config;
 
+    // Online mode (OnlineLobby). The relay layer sits under LiteNetLib and is a no-op until a
+    // rendezvous server is set on it, so LAN play is byte-for-byte unchanged.
+    public RelayLayer Relay => relayLayer;
+    public string LocalUsername => localPlayerUsername;
+    public string RendezvousHost => config != null ? config.rendezvousHost : "";
+    public int RendezvousPort => config != null ? config.rendezvousPort : OnlineProtocol.DefaultServerPort;
+    private RelayLayer relayLayer;
+
     // Election tunables are read through here, never straight off the asset, so a command line
     // can retune a demo without a rebuild. Overriding the ScriptableObject itself would be
     // worse than useless: every instance on one machine shares that asset, and in the Editor a
@@ -149,7 +157,9 @@ public class NetworkManager : MonoBehaviour, INetEventListener
                 p.username,
                 p.assignedPlayerPosition,
                 p.netPeer.Address.ToString(),
-                p.listenPort > 0 ? p.listenPort : p.netPeer.Port,
+                // The port we see the peer on, i.e. its public NAT mapping - which every other
+                // peer can reach too. Its self-reported listenPort is only right on a LAN.
+                p.netPeer.Port,
                 false));
         }
     }
@@ -242,7 +252,10 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         }
         
         // Initialize LiteNetLib
-        netManager = new NetManager(this);
+        relayLayer = new RelayLayer();
+        netManager = new NetManager(this, relayLayer);
+        if (GetComponent<OnlineLobby>() == null)
+            gameObject.AddComponent<OnlineLobby>();
 
         // RTT probes travel as connectionless packets on this same socket, which is what lets
         // clients measure each other without a mesh. LiteNetLib drops them silently otherwise.
@@ -967,6 +980,10 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             return false;
         }
 
+        // Online mode keeps the socket open while idle; hosting needs it on the requested port.
+        if (netManager.IsRunning)
+            StopSocket();
+
         bool success = netManager.Start(port);
         
         if (success)
@@ -1006,7 +1023,10 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             return false;
         }
 
-        netManager.Start();
+        // Reuse an already-open socket: in online mode it is registered with the rendezvous
+        // server and its NAT mapping is exactly what the host was told to punch towards.
+        // Start() on a running socket would bind a NEW port and throw that mapping away.
+        EnsureSocketRunning();
         NetPeer peer = netManager.Connect(hostAddress, hostPort, "");
 
         if (peer != null)
@@ -1018,15 +1038,31 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         }
 
         Debug.LogError($"Failed to start a connection to {hostAddress}:{hostPort}");
-        netManager.Stop();
+        StopSocket();
         return false;
+    }
+
+    /// <summary>Open the game socket on an ephemeral port if it is not open yet.</summary>
+    public void EnsureSocketRunning()
+    {
+        if (!netManager.IsRunning)
+            netManager.Start();
+    }
+
+    private void StopSocket()
+    {
+        if (OnlineLobby.Instance != null)
+            OnlineLobby.Instance.OnSocketStopping();
+
+        netManager.Stop();
+        relayLayer?.Reset(); // new socket => new NAT mappings => every learned path is stale
     }
 
     private float ConnectTimeoutSeconds => config != null ? config.connectionTimeout / 1000f : 5f;
 
     private void AbortConnectionAttempt()
     {
-        netManager.Stop();
+        StopSocket();
         quality.ResetAll();
         peers.Clear();
         playerIdByNetPeer.Clear();
@@ -1056,7 +1092,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         isCandidate = false;
         receivedVotes = 0;
 
-        netManager.Stop();
+        StopSocket();
         quality.ResetAll();
 
         peers.Clear();
@@ -1225,6 +1261,9 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         // RTT probes arrive here rather than through HandleMessage: LiteNetLib routes an
         // unconnected packet before any peer lookup, which is exactly why one code path can
         // reach the connected host and unconnected clients alike.
+        if (OnlineLobby.Instance != null && OnlineLobby.Instance.HandleUnconnected(remoteEndPoint, reader))
+            return;
+
         quality?.HandleUnconnected(remoteEndPoint, reader);
     }
     
@@ -1416,7 +1455,10 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             if (e.isHost)
             {
                 if (string.IsNullOrEmpty(e.ipAddress))
+                {
                     e.ipAddress = sender.Address.ToString();
+                    e.listenPort = sender.Port; // public port behind NAT; same as before on a LAN
+                }
 
                 currentHostId = e.playerId;
             }
