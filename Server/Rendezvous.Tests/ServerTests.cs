@@ -119,6 +119,31 @@ namespace Rendezvous.Tests
         }
 
         [Fact]
+        public void A_live_lobby_cannot_be_taken_over_by_another_endpoint()
+        {
+            using var host = new TestClient(port);
+            using var attacker = new TestClient(port);
+            host.Hello("host");
+            attacker.Hello("attacker");
+            host.Send(OnlineProtocol.Host, w => { w.Put("lobby-1"); w.Put("real"); w.Put(1); w.Put(4); w.Put((byte)1); });
+            Thread.Sleep(100);
+
+            // The attacker read the id from LIST and re-advertises it as its own, then tries to close it.
+            attacker.Send(OnlineProtocol.Host, w => { w.Put("lobby-1"); w.Put("fake"); w.Put(1); w.Put(4); w.Put((byte)1); });
+            attacker.Send(OnlineProtocol.Unhost, w => w.Put("lobby-1"));
+            Thread.Sleep(100);
+
+            attacker.Send(OnlineProtocol.List);
+            var r = attacker.Expect(OnlineProtocol.Lobbies);
+            Assert.Equal(1, r.GetInt());
+            Assert.Equal("lobby-1", r.GetString());
+            Assert.Equal("real", r.GetString());
+            Assert.Equal(host.EndPoint.Address.ToString(), r.GetString());
+            Assert.Equal(host.EndPoint.Port, r.GetInt());
+            Assert.Equal(1, server.HostRejected);
+        }
+
+        [Fact]
         public void Relay_forwards_between_registered_players_naming_the_sender()
         {
             using var a = new TestClient(port);
