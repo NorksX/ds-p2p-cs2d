@@ -194,6 +194,19 @@ public class NetworkTestUI : MonoBehaviour
         if (NetworkManager.Instance.IsHost)
             status += $"\nHosting on port {NetworkManager.Instance.LocalPort}";
 
+        // Online mode: show our NAT class and how each peer is reached - the thesis demo in one glance.
+        OnlineLobby online = OnlineLobby.Instance;
+        if (online != null && online.IsActive)
+        {
+            status += $"\nOnline: {online.PublicEndpoint} - {online.NatDescription}";
+            foreach (var peer in NetworkManager.Instance.ConnectedPeers.Values)
+            {
+                if (peer.netPeer == null) continue;
+                PathKind path = NetworkManager.Instance.Relay.GetPath(peer.netPeer);
+                status += $"\n  {peer.username}: {(path == PathKind.Pending ? "direct (LAN)" : path.ToString())}";
+            }
+        }
+
         // Add a prominent warning if host with no peers
         if (NetworkManager.Instance.IsHost && NetworkManager.Instance.ConnectedPeers.Count == 0)
         {
