@@ -1,0 +1,32 @@
+[Unit]
+Description=Rendezvous / NAT introduction / relay server for ds-p2p-cs2d
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/rendezvous/Rendezvous
+Restart=always
+RestartSec=2
+Environment=RDV_PORT=${game_port}
+Environment=RDV_HEALTH_PORT=${health_port}
+Environment=RDV_HTTP_PORT=8080
+Environment=RDV_HTTP_BIND=127.0.0.1
+Environment=RDV_LOG=
+Environment=DOTNET_gcServer=0
+Environment=DOTNET_EnableDiagnostics=0
+
+# systemd (root) opens the log file and hands over the descriptor, so the sandboxed service
+# needs no write access anywhere, and the CloudWatch agent can read the file.
+StandardOutput=append:/var/log/rendezvous/server.log
+StandardError=append:/var/log/rendezvous/server.log
+
+# Least privilege: throwaway user, read-only OS, no privilege escalation.
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

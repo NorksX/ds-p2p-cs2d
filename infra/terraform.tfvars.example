@@ -1,0 +1,7 @@
+# cp terraform.tfvars.example terraform.tfvars  (optional - every variable has a default)
+region        = "eu-central-1"
+instance_type = "t4g.small"
+
+# GitHub Actions deploy role via OIDC. Leave empty to deploy only with scripts/deploy-server.sh.
+github_repository           = "" # "owner/repo"
+create_github_oidc_provider = true

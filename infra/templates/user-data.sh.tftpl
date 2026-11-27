@@ -1,0 +1,26 @@
+#!/bin/bash
+# Boot script for the rendezvous server (Amazon Linux 2023, arm64).
+# 1. ship logs to CloudWatch  2. fetch the release the pointer names  3. run it under systemd.
+# Whether the instance may serve is decided by the load balancer's /healthz check.
+set -euo pipefail
+exec > >(tee /var/log/rendezvous-bootstrap.log | logger -t rendezvous-bootstrap) 2>&1
+
+REGION="${region}"
+
+install -d -m 0755 /var/log/rendezvous /opt/rendezvous
+dnf install -y -q amazon-cloudwatch-agent
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s -c "ssm:${cw_agent_param}"
+
+RELEASE=$(aws ssm get-parameter --region "$REGION" --name "${release_parameter}" --query Parameter.Value --output text)
+aws s3 cp --region "$REGION" "s3://${releases_bucket}/releases/$RELEASE.tar.gz" /tmp/rendezvous.tar.gz
+tar -xzf /tmp/rendezvous.tar.gz -C /opt/rendezvous
+chmod 0755 /opt/rendezvous/Rendezvous
+echo "$RELEASE" > /opt/rendezvous/RELEASE
+
+cat > /etc/systemd/system/rendezvous.service <<'UNIT'
+${systemd_unit}
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now rendezvous.service
+echo "rendezvous $RELEASE started"
