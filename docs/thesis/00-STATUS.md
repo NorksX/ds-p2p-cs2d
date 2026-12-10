@@ -1,7 +1,7 @@
-# Thesis work: status and index (updated 2026-11-27)
+# Thesis work: status and index (updated 2026-12-10)
 
-The work is on branch `full-build` and committed locally; nothing is pushed. The AWS stack was
-deployed once to verify it and then destroyed. **Nothing is running.**
+The work is on branch `testing`, pushed to GitHub, and will be tested next on the Windows PC (see `CLAUDE.md`
+in the repo root). The AWS stack was deployed once to verify it and then destroyed. **Nothing is running.**
 
 ## Documents
 | # | Document | Contents |
@@ -23,8 +23,10 @@ deployed once to verify it and then destroyed. **Nothing is running.**
 - **Region:** eu-central-1 (Frankfurt), the closest large region for players in Eastern Europe.
 
 ## Done and verified
-- **Server (.NET 8):** 23 xUnit tests pass (protocol over loopback UDP, plus `RelayLayer` path selection).
-- **NAT testbed:** all 6 scenarios pass (36/36 peer pairs), with the expected Direct/Relayed paths.
+- **Server (.NET 8):** 24 xUnit tests pass (protocol over loopback UDP, lobby ownership, plus `RelayLayer` path selection).
+- **NAT testbed:** all 6 scenarios pass (36/36 peer pairs), with the expected Direct/Relayed paths. Last rerun 2026-11-27, after two server fixes:
+  - lobby ownership: only the endpoint that opened a lobby may update or close it;
+  - timeouts on a monotonic clock: a Docker VM clock jump had caused spurious `NORELAY` replies.
 - **Terraform:**
   - `fmt`, `validate` and `tflint` are clean;
   - `terraform test` passes 7 runs offline with a mocked provider;
