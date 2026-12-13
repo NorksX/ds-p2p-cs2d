@@ -36,6 +36,7 @@ public class ShotEffect : MonoBehaviour
             effect = Instantiate(prefab);
 
         effect.Begin(from, to, hit, flesh);
+        GameSounds.Shot(from);
     }
 
     private void Begin(Vector2 from, Vector2 to, bool hit, bool flesh)
