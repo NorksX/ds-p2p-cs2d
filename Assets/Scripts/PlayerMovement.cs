@@ -11,7 +11,7 @@ public class PlayerController : MonoBehaviour
     [Header("Shooting")]
     [SerializeField] private float shootRange = 20f;
     [SerializeField] private LayerMask shootMask;
-    [SerializeField] private GameObject tracerPrefab;
+    [SerializeField] private ShotEffect shotPrefab;
 
     private Rigidbody2D rb;
     private Collider2D bodyCollider;
@@ -168,16 +168,22 @@ public class PlayerController : MonoBehaviour
         Vector2 origin = transform.position;
         Vector2 direction = aimDir.normalized;
 
-        RaycastHit2D hit = Physics2D.Raycast(origin, direction, shootRange, shootMask);
+        // Walls are not colliders (see WalkableMap), so they shorten the ray instead.
+        float range = WalkableMap.Instance != null
+            ? WalkableMap.Instance.DistanceToWall(origin, direction, shootRange)
+            : shootRange;
 
-        Vector2 endPoint = origin + direction * shootRange;
+        RaycastHit2D hit = Physics2D.Raycast(origin, direction, range, shootMask);
+
+        Vector2 endPoint = origin + direction * range;
+        ZombieHealth zombie = null;
 
         if (hit.collider != null)
         {
             endPoint = hit.point;
 
-            // TakeDamage is host-gated, so a client's shot is purely a visual tracer.
-            ZombieHealth zombie = hit.collider.GetComponent<ZombieHealth>();
+            // TakeDamage is host-gated, so a client's shot is purely visual.
+            zombie = hit.collider.GetComponent<ZombieHealth>();
             if (zombie != null)
             {
                 NetworkedPlayer shooter = GetComponent<NetworkedPlayer>();
@@ -185,27 +191,7 @@ public class PlayerController : MonoBehaviour
             }
         }
 
-        SpawnTracer(origin, endPoint);
-    }
-
-    private void SpawnTracer(Vector2 start, Vector2 end)
-    {
-        if (tracerPrefab == null)
-            return;
-
-        GameObject tracer = Instantiate(tracerPrefab);
-
-        Vector2 dir = end - start;
-        float distance = dir.magnitude;
-        Vector2 direction = dir.normalized;
-
-        float angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg;
-        tracer.transform.rotation = Quaternion.Euler(0f, 0f, angle);
-
-        Vector3 scale = tracer.transform.localScale;
-        scale.x = distance;
-        tracer.transform.localScale = scale;
-
-        tracer.transform.position = start + direction * (distance * 0.5f);
+        if (shotPrefab != null)
+            ShotEffect.Play(shotPrefab, origin, endPoint, hit.collider != null || range < shootRange, zombie != null);
     }
 }

@@ -33,6 +33,10 @@ public class NetworkShootReceiver : MonoBehaviour
         {
             ShootEventMessage shootMsg = (ShootEventMessage)message;
 
+            // Our own shot was already drawn when we predicted it.
+            if (shootMsg.shooterId == NetworkManager.Instance.LocalPlayerId)
+                return;
+
             // Find the player who shot
             if (PlayerSpawner.Instance != null)
             {

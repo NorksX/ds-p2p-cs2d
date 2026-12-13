@@ -1,4 +1,3 @@
-using TMPro;
 using UnityEngine;
 
 public class ZombieHealth : MonoBehaviour
@@ -7,13 +6,9 @@ public class ZombieHealth : MonoBehaviour
     public int maxHealth = 10;
     public int currentHealth;
 
-    [Header("UI")]
-    [SerializeField] private TMPro.TMP_Text healthText;
-
     private void Awake()
     {
         currentHealth = maxHealth;
-        UpdateHealthText();
     }
 
     // Host only. Clients receive health in the zombie state instead of computing it, so a
@@ -30,8 +25,6 @@ public class ZombieHealth : MonoBehaviour
         currentHealth -= amount;
         currentHealth = Mathf.Max(currentHealth, 0);
 
-        UpdateHealthText();
-
         if (currentHealth <= 0)
         {
             if (NetworkManager.Instance != null)
@@ -44,13 +37,6 @@ public class ZombieHealth : MonoBehaviour
     public void SetHealthFromNetwork(int value)
     {
         currentHealth = value;
-        UpdateHealthText();
-    }
-
-    private void UpdateHealthText()
-    {
-        if (healthText != null)
-            healthText.text = $"{currentHealth}/{maxHealth}";
     }
 
     private void Die()
