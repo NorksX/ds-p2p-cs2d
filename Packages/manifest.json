@@ -1,7 +1,6 @@
 {
   "dependencies": {
     "com.antigravity.ide": "https://github.com/prithvi-bharadwaj/Antigravity-IDE.git",
-    "com.ivanmurzak.unity.mcp": "0.90.0",
     "com.unity.2d.animation": "13.0.5",
     "com.unity.2d.aseprite": "3.0.2",
     "com.unity.2d.psdimporter": "12.0.2",
@@ -55,15 +54,5 @@
     "com.unity.modules.wind": "1.0.0",
     "com.unity.modules.xr": "1.0.0",
     "com.unity.pipeline": "1.1.0"
-  },
-  "scopedRegistries": [
-    {
-      "name": "package.openupm.com",
-      "url": "https://package.openupm.com",
-      "scopes": [
-        "com.ivanmurzak.unity.mcp",
-        "extensions.unity.playerprefsex"
-      ]
-    }
-  ]
+  }
 }
