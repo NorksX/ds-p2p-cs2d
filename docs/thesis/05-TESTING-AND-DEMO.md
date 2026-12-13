@@ -77,6 +77,27 @@ type.
 
 ## 5.5 Collecting evaluation data
 
+**Main source: `metrics.log` on each player's PC.** The game appends one line per event and sends nothing anywhere.
+The file has no IP addresses, so players can simply pass it on:
+
+```
+%USERPROFILE%\AppData\LocalLow\DefaultCompany\2D Zombie p2p\metrics.log
+```
+
+| Line | Meaning |
+|---|---|
+| `nat type=cone\|symmetric forcerelay=0\|1` | NAT class from the lobby server's two ports |
+| `join ok=1 ms=…` / `join ok=0 ms=… reason="…"` | from pressing Join to being accepted or refused |
+| `rtt peer="…" host=0\|1 path=Direct\|Relayed\|LAN ms=…` | every 10 s per player, smoothed round trip including up to a frame at each end |
+| `migration role=client\|new-host silent=… ms=…` | host lost: `silent` is the time since its last heartbeat (sent once a second) when we noticed, `ms` from noticing to having a new host. The players' total interruption is about `silent + ms` |
+| `handover role=…` | a live host was replaced by a closer one (no interruption) |
+
+Every line starts with a UTC time and `me="<player name>"`.
+
+**Direct vs. relayed on the same two PCs:** play once normally, then start one copy with `-forcerelay 1` and join again.
+
+**Second source: `REPORT` lines on the server** (NAT class and path decisions only).
+
 Every client reports its NAT class and each path decision (`REPORT` lines). In CloudWatch Logs
 Insights:
 

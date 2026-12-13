@@ -23,7 +23,7 @@ The work is on branch `testing`. It now compiles and runs on the Windows PC. The
 
 ## Done and verified
 - **Server (.NET 8):** 28 xUnit tests pass (protocol over loopback UDP, lobby ownership, plus `RelayLayer` path selection).
-- **NAT testbed:** all 6 scenarios pass (36/36 peer pairs), with the expected Direct/Relayed paths. Last rerun 2026-11-27, after two server fixes:
+- **NAT testbed:** all 6 scenarios pass (36/36 peer pairs), with the expected Direct/Relayed paths. Last rerun 2026-12-13, after the lobby messages gained fields. Two server fixes came out of earlier runs:
   - lobby ownership: only the endpoint that opened a lobby may update or close it;
   - timeouts on a monotonic clock: a Docker VM clock jump had caused spurious `NORELAY` replies.
 - **Terraform:**
@@ -45,10 +45,15 @@ The work is on branch `testing`. It now compiles and runs on the Windows PC. The
   - the migrated lobby is registered again on the lobby server;
   - leaving, then hosting or joining again without a restart;
   - proactive (RTT-based) migration with four copies and simulated latency: the nearest player takes over while the old host stays in the game;
-  - options survive a restart.
+  - options survive a restart;
+  - host killed with four copies at about 280 ms RTT and 10 % packet loss (LiteNetLib's simulation). This exposed an election bug:
+    with near-equal RTTs each survivor chose a different candidate, so rounds repeated without a host (2 of 4 runs). Since the fix
+    (round 1 by RTT, later rounds by lowest id, and a wait for survivors still connecting) 5 of 5 runs finished, in 1 or 2 rounds.
+- **`metrics.log`:** the game writes NAT type, join time, RTT per player and path, and migration time to a local file (05 §5.5).
+- **Deploying from Windows:** shell scripts and the EC2 user data are pinned to LF line endings, and the deploy script keeps the SSM
+  parameter name intact in Git Bash. Both would have broken a deploy from a Windows checkout. `terraform test` passes there.
 
 ## Not yet verified
-- **NAT testbed after the 2026-12-13 protocol change.** Lobby messages gained fields; the server tests pass, but the Docker testbed was not rerun.
 - **The game over the real internet:** home vs. home vs. phone hotspot, collecting `REPORT` data.
 - **The GitHub workflow has not run.** It needs the repo pushed and the variables set (03 §3.8).
 
