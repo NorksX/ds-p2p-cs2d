@@ -1,0 +1,31 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Template name="Hud" src="Screens/Hud.uxml" />
+    <ui:Template name="Scoreboard" src="Screens/Scoreboard.uxml" />
+    <ui:Template name="MainMenu" src="Screens/MainMenu.uxml" />
+    <ui:Template name="HostGame" src="Screens/HostGame.uxml" />
+    <ui:Template name="JoinGame" src="Screens/JoinGame.uxml" />
+    <ui:Template name="Options" src="Screens/Options.uxml" />
+    <ui:Template name="Pause" src="Screens/Pause.uxml" />
+    <ui:Template name="PasswordModal" src="Screens/PasswordModal.uxml" />
+    <ui:Template name="Connecting" src="Screens/Connecting.uxml" />
+    <ui:VisualElement name="ui-root" picking-mode="Ignore" style="flex-grow: 1;">
+        <ui:VisualElement name="menu-backdrop" class="backdrop" picking-mode="Ignore">
+            <ui:VisualElement class="backdrop__map" picking-mode="Ignore" />
+            <ui:VisualElement class="backdrop__shade" picking-mode="Ignore" />
+        </ui:VisualElement>
+        <ui:Instance template="Hud" name="layer-hud" />
+        <ui:Instance template="Scoreboard" name="layer-scoreboard" />
+        <ui:Instance template="MainMenu" name="layer-main" />
+        <ui:Instance template="HostGame" name="layer-host" />
+        <ui:Instance template="JoinGame" name="layer-join" />
+        <ui:Instance template="Options" name="layer-options" />
+        <ui:Instance template="Pause" name="layer-pause" />
+        <ui:Instance template="PasswordModal" name="layer-password" />
+        <ui:Instance template="Connecting" name="layer-connecting" />
+        <ui:VisualElement name="toast" class="toast toast--hidden" picking-mode="Ignore">
+            <ui:VisualElement class="toast__box" picking-mode="Ignore">
+                <ui:Label name="toast-text" class="toast__text" picking-mode="Ignore" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

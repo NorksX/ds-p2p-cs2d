@@ -1,0 +1,11 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Style src="Browser.uss" />
+    <ui:VisualElement class="screen scrim center">
+        <ui:VisualElement name="card" class="card modal connecting">
+            <ui:VisualElement name="spinner" class="spinner" />
+            <ui:Label text="Connecting…" class="h2 connecting__title" />
+            <ui:Label name="target" class="body muted connecting__target" />
+            <ui:Button name="cancel-button" text="Cancel" class="btn connecting__cancel" />
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

@@ -15,6 +15,7 @@ public class InputSampler : MonoBehaviour
     private Vector2 lookScreenPos;
     private bool fireHeld;
     private bool firePressedThisFrame;
+    private bool waitForFireRelease;
 
     private int lastFireTick = -999;
 
@@ -118,10 +119,22 @@ public class InputSampler : MonoBehaviour
 
         Vector2 aimDir = ComputeAimDirWorld(player.transform.position, lookScreenPos);
 
+        // Menus send neutral input rather than none: the host expects a command every tick.
+        bool blocked = UIRoot.BlocksGameplayInput;
+        if (blocked || UIRoot.IsPointerOver(lookScreenPos))
+        {
+            firePressedThisFrame = false;
+            waitForFireRelease = true; // the click that closes a menu must not shoot
+        }
+        else if (!fireHeld)
+        {
+            waitForFireRelease = false;
+        }
+
         bool canFire = tick - lastFireTick >= fireCooldownTicks;
         bool firePressed = false;
 
-        if (canFire && (firePressedThisFrame || fireHeld))
+        if (canFire && !waitForFireRelease && (firePressedThisFrame || fireHeld))
         {
             lastFireTick = tick;
             firePressed = true;
@@ -129,7 +142,7 @@ public class InputSampler : MonoBehaviour
 
         InputCommand cmd = new InputCommand(
             tick,
-            moveInput,
+            blocked ? Vector2.zero : moveInput,
             aimDir,
             firePressed,
             NetworkManager.Instance != null ? NetworkManager.Instance.LocalPlayerId : ""

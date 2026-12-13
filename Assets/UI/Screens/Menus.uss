@@ -1,0 +1,141 @@
+/* Main menu, host form, options, pause. */
+
+/* ---------- main menu ---------- */
+.main-menu__column {
+    position: absolute;
+    left: 140px;
+    top: 0;
+    bottom: 0;
+    width: 680px;
+    justify-content: center;
+}
+
+.main-menu__title {
+    flex-direction: row;
+    margin-top: 4px;
+}
+
+.main-menu__title > .display {
+    margin-right: 28px;
+    text-shadow: 0 6px 0 rgba(0, 0, 0, 0.45);
+}
+
+.main-menu__title-accent {
+    color: var(--c-accent);
+}
+
+.main-menu__tagline {
+    font-size: var(--fs-label);
+    color: var(--c-text-2);
+    white-space: normal;
+    max-width: 520px;
+    margin: 8px 0 48px 0;
+}
+
+.main-menu__buttons {
+    width: 420px;
+    margin-left: -23px; /* lines the text up with the title; the hover bar hangs outside */
+}
+
+.main-menu__footer {
+    position: absolute;
+    left: 140px;
+    bottom: 56px;
+}
+
+.main-menu__footer > .body {
+    margin-bottom: 4px;
+}
+
+.main-menu__version {
+    position: absolute;
+    right: 56px;
+    bottom: 56px;
+    color: var(--c-text-3);
+}
+
+/* ---------- host form ---------- */
+.form-card {
+    width: 680px;
+    max-width: 92%;
+}
+
+.form-row {
+    align-items: flex-start;
+}
+
+.field--port {
+    width: 160px;
+    margin-left: 16px;
+}
+
+/* ---------- options ---------- */
+.options {
+    width: 88%;
+    max-width: 1280px;
+}
+
+.options__columns {
+    flex-direction: row;
+}
+
+.options__col {
+    flex-grow: 1;
+    flex-basis: 0;
+}
+
+.options__col--right {
+    margin-left: 56px;
+}
+
+.section-title {
+    -unity-font-definition: var(--font-strong);
+    font-size: var(--fs-caption);
+    letter-spacing: 3px;
+    color: var(--c-accent);
+    padding-bottom: 10px;
+    margin-bottom: 16px;
+    border-bottom-width: 1px;
+    border-bottom-color: var(--c-line);
+}
+
+.section-title--spaced {
+    margin-top: 20px;
+}
+
+.setting {
+    flex-direction: row;
+    align-items: center;
+    min-height: 52px;
+    margin-bottom: 8px;
+}
+
+.setting__label {
+    width: 190px;
+    flex-shrink: 0;
+    font-size: var(--fs-body);
+    color: var(--c-text);
+}
+
+.setting__value {
+    width: 56px;
+    flex-shrink: 0;
+    -unity-font-definition: var(--font-strong);
+    -unity-text-align: middle-right;
+    color: var(--c-text-2);
+}
+
+/* ---------- pause ---------- */
+.pause {
+    width: 460px;
+    max-width: 92%;
+    align-items: stretch;
+}
+
+.pause__caption {
+    margin: 4px 0 18px 0;
+}
+
+.pause__button {
+    margin-top: 10px;
+}

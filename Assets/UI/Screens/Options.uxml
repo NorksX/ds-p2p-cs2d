@@ -1,0 +1,60 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Style src="Menus.uss" />
+    <ui:VisualElement class="screen scrim center">
+        <ui:VisualElement name="card" class="card options">
+            <ui:VisualElement class="card__header">
+                <ui:Label text="Options" class="h1" />
+            </ui:VisualElement>
+            <ui:VisualElement class="options__columns">
+                <ui:VisualElement class="options__col">
+                    <ui:Label text="AUDIO" class="section-title" />
+                    <ui:VisualElement class="setting">
+                        <ui:Label text="Master" class="setting__label" />
+                        <ui:Slider name="master-volume" low-value="0" high-value="100" fill="true" class="slider grow" />
+                        <ui:Label name="master-volume-value" class="setting__value" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="setting">
+                        <ui:Label text="Music" class="setting__label" />
+                        <ui:Slider name="music-volume" low-value="0" high-value="100" fill="true" class="slider grow" />
+                        <ui:Label name="music-volume-value" class="setting__value" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="setting">
+                        <ui:Label text="Effects" class="setting__label" />
+                        <ui:Slider name="sfx-volume" low-value="0" high-value="100" fill="true" class="slider grow" />
+                        <ui:Label name="sfx-volume-value" class="setting__value" />
+                    </ui:VisualElement>
+                    <ui:Label text="DISPLAY" class="section-title section-title--spaced" />
+                    <ui:VisualElement class="setting">
+                        <ui:Label text="Resolution" class="setting__label" />
+                        <ui:DropdownField name="resolution" class="dropdown grow" />
+                    </ui:VisualElement>
+                    <ui:VisualElement class="setting">
+                        <ui:Label text="Display mode" class="setting__label" />
+                        <ui:DropdownField name="display-mode" class="dropdown grow" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+                <ui:VisualElement class="options__col options__col--right">
+                    <ui:Label text="PLAYER" class="section-title" />
+                    <ui:VisualElement class="field">
+                        <ui:Label text="PLAYER NAME" class="field__label" />
+                        <ui:TextField name="player-name" class="input" max-length="24" />
+                        <ui:Label name="player-name-hint" class="hint is-hidden" />
+                    </ui:VisualElement>
+                    <ui:Label text="NETWORK" class="section-title section-title--spaced" />
+                    <ui:VisualElement class="field">
+                        <ui:Label text="SERVER ADDRESS" class="field__label" />
+                        <ui:TextField name="server-address" class="input" max-length="128" placeholder-text="host[:port]" />
+                        <ui:Label name="server-address-hint" class="hint" />
+                    </ui:VisualElement>
+                    <ui:Label text="DEVELOPER" class="section-title section-title--spaced" />
+                    <ui:Toggle name="debug-overlay" text="Show debug overlay" class="toggle" />
+                    <ui:Label text="Shows the network log on screen. F1 collapses it." class="hint" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+            <ui:VisualElement class="card__footer">
+                <ui:Label text="Changes apply immediately and are saved." class="caption grow" />
+                <ui:Button name="back-button" text="Done" class="btn btn--primary" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

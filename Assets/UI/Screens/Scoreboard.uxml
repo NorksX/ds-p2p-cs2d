@@ -1,0 +1,25 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Style src="Hud.uss" />
+    <ui:VisualElement class="scoreboard">
+        <ui:VisualElement name="card" class="card sb">
+            <ui:VisualElement class="row sb__header">
+                <ui:Label name="title" class="h2 grow" />
+                <ui:VisualElement class="icon icon--users sb__count-icon" />
+                <ui:Label name="count" class="body muted" />
+            </ui:VisualElement>
+            <ui:VisualElement class="row sb-row sb-row--head">
+                <ui:VisualElement class="sb-cell--icon" />
+                <ui:Label text="PLAYER" class="sb-head sb-cell--name" />
+                <ui:Label text="KILLS" class="sb-head sb-cell--num" />
+                <ui:Label text="DEATHS" class="sb-head sb-cell--num" />
+                <ui:Label text="PING" class="sb-head sb-cell--num" />
+                <ui:Label text="CONNECTION" class="sb-head sb-cell--path" />
+            </ui:VisualElement>
+            <ui:VisualElement name="rows" />
+            <ui:VisualElement class="row sb__footer">
+                <ui:VisualElement class="icon icon--signal sb__footer-icon" />
+                <ui:Label name="summary" class="caption grow" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

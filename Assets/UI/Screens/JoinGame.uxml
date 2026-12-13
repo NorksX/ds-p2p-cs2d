@@ -1,0 +1,47 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Style src="Browser.uss" />
+    <ui:VisualElement class="screen scrim center">
+        <ui:VisualElement name="card" class="card browser">
+            <ui:VisualElement class="card__header row">
+                <ui:VisualElement class="grow">
+                    <ui:Label text="Join game" class="h1" />
+                    <ui:Label name="subtitle" class="body muted" />
+                </ui:VisualElement>
+                <ui:Button name="refresh-button" class="btn btn--ghost">
+                    <ui:VisualElement name="refresh-icon" class="icon icon--refresh" />
+                    <ui:Label text="Refresh" class="btn__label" />
+                </ui:Button>
+            </ui:VisualElement>
+            <ui:VisualElement class="browser__table">
+                <ui:MultiColumnListView name="lobby-list" class="lobby-table" fixed-item-height="56" sorting-mode="Custom" selection-type="Single" show-alternating-row-backgrounds="None">
+                    <ui:Columns resizable="false" reorderable="false">
+                        <ui:Column name="lock" width="64" sortable="false" />
+                        <ui:Column name="lobby" title="LOBBY" stretchable="true" min-width="220" />
+                        <ui:Column name="host" title="HOST" width="220" />
+                        <ui:Column name="players" title="PLAYERS" width="150" />
+                        <ui:Column name="ping" title="PING" width="140" />
+                        <ui:Column name="time" title="TIME" width="130" />
+                    </ui:Columns>
+                </ui:MultiColumnListView>
+                <ui:VisualElement name="empty-state" class="browser__empty" picking-mode="Ignore">
+                    <ui:VisualElement name="empty-spinner" class="spinner" picking-mode="Ignore" />
+                    <ui:Label text="Searching for games…" class="h3 browser__empty-title" picking-mode="Ignore" />
+                    <ui:Label name="empty-hint" class="body muted wrap browser__empty-hint" picking-mode="Ignore" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+            <ui:Label name="error" class="form-error is-hidden browser__error" />
+            <ui:VisualElement class="card__footer browser__footer">
+                <ui:VisualElement class="direct">
+                    <ui:Label text="DIRECT CONNECT" class="field__label" />
+                    <ui:VisualElement class="row">
+                        <ui:TextField name="direct-address" class="input direct__input" max-length="64" placeholder-text="ip:port" />
+                        <ui:Button name="direct-button" text="Connect" class="btn direct__button" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+                <ui:VisualElement class="grow" />
+                <ui:Button name="back-button" text="Back" class="btn btn--ghost" />
+                <ui:Button name="join-button" text="Join" class="btn btn--primary" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>
