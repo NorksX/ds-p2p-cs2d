@@ -40,7 +40,8 @@ else
   aws s3 cp --only-show-errors "$OUT/$RELEASE.tar.gz" "s3://$BUCKET/releases/$RELEASE.tar.gz"
 fi
 
-aws ssm put-parameter --name "$PARAM" --value "$RELEASE" --overwrite >/dev/null
+# Git Bash on Windows would turn the leading "/" into a Windows path.
+MSYS_NO_PATHCONV=1 aws ssm put-parameter --name "$PARAM" --value "$RELEASE" --overwrite >/dev/null
 
 DESIRED=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG" \
   --query 'AutoScalingGroups[0].DesiredCapacity' --output text)
