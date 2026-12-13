@@ -89,7 +89,7 @@ The file has no IP addresses, so players can simply pass it on:
 | `nat type=cone\|symmetric forcerelay=0\|1` | NAT class from the lobby server's two ports |
 | `join ok=1 ms=…` / `join ok=0 ms=… reason="…"` | from pressing Join to being accepted or refused |
 | `rtt peer="…" host=0\|1 path=Direct\|Relayed\|LAN ms=…` | every 10 s per player, smoothed round trip including up to a frame at each end |
-| `migration role=client\|new-host silent=… ms=…` | host lost: `silent` is the time since its last heartbeat (sent once a second) when we noticed, `ms` from noticing to having a new host. The players' total interruption is about `silent + ms` |
+| `migration role=client\|new-host silent=… ms=…` | host lost: `silent` is the time since its last heartbeat (sent every 200 ms) when we noticed, `ms` from noticing to having a new host. The players' total interruption is about `silent + ms` |
 | `handover role=…` | a live host was replaced by a closer one (no interruption) |
 
 Every line starts with a UTC time and `me="<player name>"`.
