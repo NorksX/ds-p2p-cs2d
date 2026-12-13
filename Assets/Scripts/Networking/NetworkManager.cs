@@ -306,6 +306,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         netManager = new NetManager(this, relayLayer);
         if (GetComponent<OnlineLobby>() == null)
             gameObject.AddComponent<OnlineLobby>();
+        if (GetComponent<Metrics>() == null)
+            gameObject.AddComponent<Metrics>();
 
         // RTT probes travel as connectionless packets on this same socket, which is what lets
         // clients measure each other without a mesh. LiteNetLib drops them silently otherwise.
@@ -548,7 +550,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         {
             Debug.LogError($"[NetworkManager] HOST TIMEOUT: last heard {Time.time - host.lastHeartbeatReceiveTime:F1}s ago");
 
-            BeginHostMigration(localPlayerId);
+            BeginHostMigration(localPlayerId, Time.time - host.lastHeartbeatReceiveTime);
         }
     }
     
@@ -571,7 +573,11 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
     private const int MaxElectionRounds = 5;
 
-    private void BeginHostMigration(string reporterId)
+    // How long round 1 waits for survivors that are still connecting. A lost packet costs a
+    // 500 ms retry, and whoever votes alone elects itself.
+    private const float MeshTimeout = 3f;
+
+    private void BeginHostMigration(string reporterId, float hostSilentFor)
     {
         if (state == ConnectionState.HostMigration)
             return;
@@ -589,6 +595,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         proactiveElectionActive = false;
 
         state = ConnectionState.HostMigration;
+        Metrics.HostLost(hostSilentFor);
         migrationIsProactive = false;
         receivedVotes = 0;
         isCandidate = false;
@@ -607,8 +614,14 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         {
             DialSurvivors();
 
+            float meshDeadline = Time.time + MeshTimeout;
+
             // Random so candidates do not all broadcast on the same frame.
             yield return new WaitForSeconds(UnityEngine.Random.Range(0.5f, 1.0f));
+
+            // Only once: somebody who died together with the host never answers.
+            while (round == 1 && Time.time < meshDeadline && CountReachableParticipants() < CountSurvivors())
+                yield return null;
 
             if (state != ConnectionState.HostMigration)
                 yield break;
@@ -663,6 +676,19 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         return count;
     }
 
+    // Everyone in the roster except the dead host, connected or not.
+    private int CountSurvivors()
+    {
+        int count = 1; // ourselves
+
+        foreach (var entry in roster)
+        {
+            if (entry.playerId != localPlayerId && entry.playerId != currentHostId) count++;
+        }
+
+        return count;
+    }
+
     // Everyone we can actually hear from. Serves as both the candidate pool and the electorate,
     // which is what keeps quorum reachable when part of the roster is unreachable.
     private void BuildReachable(List<string> into)
@@ -697,8 +723,10 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     /// Who should stand. The aggregate argmin when RTT data exists, so exactly one peer
     /// campaigns and a majority is actually attainable; lowest ordinal id when it does not,
     /// which is the original behaviour and the reason a fresh session still elects normally.
+    /// Costs are measured separately by each peer, so near-equal ones can give everybody a
+    /// different answer and nobody stands. From round 2 the id decides: it cannot tie.
     /// </summary>
-    private string ChooseCandidate()
+    private string ChooseCandidate(int round)
     {
         BuildReachable(electionVoters);
 
@@ -710,12 +738,15 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             electionPool.Add(id);
         }
 
+        if (round > 1 && !migrationIsProactive)
+            return LowestId(electionPool);
+
         return quality.PickByAggregateCost(electionPool, electionVoters, 1) ?? LowestId(electionPool);
     }
 
     private void StartElection(int round)
     {
-        string candidate = ChooseCandidate();
+        string candidate = ChooseCandidate(round);
         bool amIBestCandidate = candidate == localPlayerId;
 
         Debug.Log($"[HostMigration] Round {round}: reachable={CountReachableParticipants()}, candidate={candidate}, me={amIBestCandidate}, proactive={migrationIsProactive}");
@@ -759,13 +790,15 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
     /// <summary>
     /// Round 1 is the rule as specified: vote for whoever WE have the best ping to. If that
-    /// splits - two peers each preferring a different neighbour - round 2 onwards switches to
-    /// the shared aggregate, which every peer computes from the same matrix and so resolves
-    /// unanimously. With no RTT data at all it degrades to the original lowest-id rule.
+    /// produces no host, round 2 onwards goes by lowest id, as in <see cref="ChooseCandidate"/>.
+    /// With no RTT data at all, round 1 does the same.
     /// </summary>
     private string PreferredHost(int round)
     {
         BuildReachable(electionVoters);
+
+        if (round > 1)
+            return LowestId(electionVoters); // ourselves included: then we are standing too
 
         electionPool.Clear();
         foreach (string id in electionVoters)
@@ -777,11 +810,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             electionPool.Add(id);
         }
 
-        string pick = round <= 1
-            ? quality.PickByLocalCost(electionPool)
-            : quality.PickByAggregateCost(electionPool, electionVoters, 1);
-
-        return pick ?? LowestId(electionPool);
+        return quality.PickByLocalCost(electionPool) ?? LowestId(electionPool);
     }
 
     private void HandleHostElectionResponse(HostElectionResponse response)
@@ -842,6 +871,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         BroadcastRoster();
         Scores.MarkDirty(); // our copy is now the authoritative one
         quality.NoteMigration();
+
+        Metrics.HostReplaced(becameHost: true);
 
         Debug.Log("[HostMigration] Host claim broadcast. I am now the host.");
     }
@@ -919,6 +950,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
         DropMeshPeers();
         quality.NoteMigration();
+
+        Metrics.HostReplaced(becameHost: false);
 
         Debug.Log($"[HostMigration] Accepted {message.newHostId} as host. Resuming.");
     }
@@ -1363,7 +1396,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
                 roster.RemoveAll(e => e.playerId == disconnectedPlayerId);
                 ApplyRoster();
 
-                BeginHostMigration(localPlayerId);
+                BeginHostMigration(localPlayerId, Time.time - peerInfo.lastHeartbeatReceiveTime);
             }
             else
             {
@@ -1603,6 +1636,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
             state = ConnectionState.InLobby;
             connectingPeer = null;
+            Metrics.Joined();
             localSpawnSlot = response.assignedPlayerPosition;
 
             // Track the host as a peer so SendMessageToAll reaches it.

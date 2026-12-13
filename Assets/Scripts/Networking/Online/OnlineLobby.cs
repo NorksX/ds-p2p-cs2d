@@ -59,6 +59,7 @@ public class OnlineLobby : MonoBehaviour
 
     private int boundPort;
     private float nextHello;
+    private bool forceRelayFlag; // -forcerelay 1
     private float nextHost;
     private bool advertising;
     private string advertisedLobbyId;
@@ -156,6 +157,8 @@ public class OnlineLobby : MonoBehaviour
         started = true;
 
         // -rendezvous beats a value the UI set before we existed, which beats the config asset.
+        forceRelayFlag = CommandLineValue("-forcerelay") == "1";
+
         string cli = CommandLineValue("-rendezvous");
         if (cli != null)
         {
@@ -588,6 +591,13 @@ public class OnlineLobby : MonoBehaviour
         // for every destination (endpoint-independent mapping): punchable. Different ports =>
         // per-destination mapping (symmetric): the port the server saw is useless to peers.
         natType = welcomePort == probedPort ? OnlineProtocol.NatEndpointIndependent : OnlineProtocol.NatSymmetric;
+        Metrics.Write($"nat type={(natType == OnlineProtocol.NatSymmetric ? "symmetric" : "cone")} forcerelay={(forceRelayFlag ? 1 : 0)}");
+
+        // For measuring: the same two PCs, once direct and once relayed. Posing as symmetric
+        // makes both ends choose the relay.
+        if (forceRelayFlag)
+            natType = OnlineProtocol.NatSymmetric;
+
         relay.ForceRelay = natType == OnlineProtocol.NatSymmetric;
 
         Debug.Log($"[Online] NAT: {NatDescription} (local port {boundPort}, public port {welcomePort}, probe saw {probedPort})");

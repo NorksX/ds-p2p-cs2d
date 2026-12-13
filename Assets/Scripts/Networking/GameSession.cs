@@ -210,6 +210,7 @@ public static class GameSession
             return;
         }
 
+        Metrics.JoinStarted();
         if (host.IsOnline)
         {
             if (OnlineLobby.Instance != null)
@@ -248,6 +249,7 @@ public static class GameSession
             return;
         }
 
+        Metrics.JoinStarted();
         Net.JoinLobby(address, port > 0 ? port : DefaultPort, password);
     }
 
