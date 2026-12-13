@@ -573,9 +573,10 @@ public class OnlineLobby : MonoBehaviour
         if (ms < 0 || ms > 10_000)
             return; // not our stamp (new socket, stale reply)
 
-        // Smoothed so one slow frame does not swing it; samples come only every HelloInterval,
-        // hence a faster gain than RttStats' 1/8.
-        serverRttMs = serverRttMs < 0f ? (float)ms : 0.75f * serverRttMs + 0.25f * (float)ms;
+        // A slow frame can only inflate a sample (the first one lands in the scene load), so take
+        // a lower value at once and smooth only upwards.
+        float sample = (float)ms;
+        serverRttMs = serverRttMs < 0f || sample < serverRttMs ? sample : Mathf.Lerp(serverRttMs, sample, 0.25f);
     }
 
     private void Classify()

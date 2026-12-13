@@ -334,7 +334,14 @@ public static class GameSession
         if (LanDiscovery.Instance != null)
             scratch.AddRange(LanDiscovery.Instance.Hosts);
         if (OnlineLobby.Instance != null)
-            scratch.AddRange(OnlineLobby.Instance.Hosts);
+        {
+            // Reachable both ways: keep the LAN row, which needs no lobby server.
+            foreach (DiscoveredHost online in OnlineLobby.Instance.Hosts)
+            {
+                if (!scratch.Exists(lan => lan.hostId == online.lobbyId))
+                    scratch.Add(online);
+            }
+        }
 
         foreach (DiscoveredHost host in scratch)
             lastListed[KeyOf(host)] = host;

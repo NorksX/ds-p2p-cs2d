@@ -18,6 +18,8 @@ public struct DiscoveredHost
     public string lobbyId;
     public byte hostNat;
 
+    public string hostId;          // LAN only: equals the lobbyId of the same lobby online
+
     // Both kinds.
     public string name;            // lobby name
     public string hostName;
@@ -54,6 +56,8 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
 
     private NetManager manager;
     private bool boundAsHost;
+    private float nextBindAt;
+    private const float BindRetrySeconds = 5f;
     private readonly NetDataWriter writer = new NetDataWriter();
     private readonly Dictionary<string, DiscoveredHost> found = new Dictionary<string, DiscoveredHost>();
     private readonly List<string> staleHosts = new List<string>();
@@ -84,7 +88,7 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
         bool shouldHost = NetworkManager.Instance != null && NetworkManager.Instance.IsHost;
 
         // Rebind when the role changes - this is why discovery is kept connectionless.
-        if (manager == null || shouldHost != boundAsHost)
+        if ((manager == null || shouldHost != boundAsHost) && Time.unscaledTime >= nextBindAt)
             Rebind(shouldHost);
 
         manager?.PollEvents();
@@ -98,7 +102,8 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
         manager = new NetManager(this)
         {
             UnconnectedMessagesEnabled = true,
-            BroadcastReceiveEnabled = true
+            BroadcastReceiveEnabled = true,
+            ReuseAddress = asHost // several hosts on one PC share the port; broadcasts reach all of them
         };
 
         // Host owns the well-known port; a searching client just needs any port.
@@ -106,11 +111,12 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
 
         if (!started)
         {
-            // Usually another instance on this machine already holds the port. Not fatal:
-            // whoever holds it is answering, and we can still search from an ephemeral port.
+            // Not fatal: we can still search from an ephemeral port.
             Debug.LogWarning($"[LanDiscovery] Could not bind {(asHost ? discoveryPort.ToString() : "an ephemeral port")}; retrying as searcher");
+            manager.ReuseAddress = false;
             manager.Start();
             boundAsHost = false;
+            nextBindAt = Time.unscaledTime + BindRetrySeconds;
             return;
         }
 
@@ -188,6 +194,7 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
         writer.Put(OnlineProtocol.ClipName(nm.LocalUsername));
         writer.Put(nm.HasPassword);
         writer.Put(nm.SecondsRunning); // an age, not a time: the two clocks are unrelated
+        writer.Put(nm.LocalPlayerId);
 
         manager.SendUnconnectedMessage(writer, asker);
     }
@@ -213,6 +220,7 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
             host.hostName = reader.GetString();
             host.hasPassword = reader.GetBool();
             host.secondsRunning = reader.GetInt();
+            host.hostId = reader.GetString();
 
             // Log only on first sight - the source address is whichever adapter the host
             // answered from, which on a machine with a VPN adapter may not be reachable.
