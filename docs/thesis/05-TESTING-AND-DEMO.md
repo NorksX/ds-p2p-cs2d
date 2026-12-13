@@ -61,19 +61,19 @@ type.
 
 ## 5.4 Testing the Unity build
 
-1. **Compile:** open the project in Unity 6000.3. The new scripts are in `Assets/Scripts/Networking/Online/`. They have not been compiled inside Unity yet; only the shared files (`RelayLayer`, `OnlineProtocol`) have, through the server/testbed builds.
+1. **Compile:** open the project in Unity 6000.3. The new scripts are in `Assets/Scripts/Networking/Online/`. They compile cleanly (Unity 6000.3.21f1, 2026-12).
 2. **LAN regression** (`rendezvousHost` empty): run the existing 4-instance demo (`claude/demo-4-instances.bat`). Everything must behave exactly as before, because `RelayLayer` is a no-op without a server.
 3. **Local online smoke test:** run the server locally:
    ```bash
    docker run --rm -p 7000-7001:7000-7001/udp nat-testbed:latest dotnet /app/server/Rendezvous.dll
    ```
-   Start two builds with `-rendezvous 127.0.0.1`, host in one, and check that the other lists `[ONLINE] …` and joins. Loopback and LAN addresses never use the relay (it could not reach them anyway), so this tests the lobby flow, not NAT traversal.
+   Start two builds with `-rendezvous 127.0.0.1`, host in one, and check that the other lists it and joins. On one PC or LAN the lobby is listed once, with the LAN tag; the server's status page shows that it is also registered online. Loopback and LAN addresses never use the relay (it could not reach them anyway), so this tests the lobby flow, not NAT traversal.
 4. **Real internet:** deploy (03 §3.8), then test with players on different networks:
    - home broadband vs. home broadband: expect **Direct**;
    - **phone hotspot** (mobile CGNAT, often symmetric): expect **Relayed** for that player;
    - two players on the same home Wi-Fi joining through the online lobby: Direct if the router hairpins, otherwise Relayed.
    
-   `NetworkTestUI` shows each player's NAT type and Direct/Relayed per peer. The server dashboard shows the same live.
+   The scoreboard (hold Tab) shows your NAT type and Direct/Relayed per peer. The server dashboard shows the same live.
 
 ## 5.5 Collecting evaluation data
 

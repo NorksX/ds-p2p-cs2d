@@ -16,22 +16,18 @@ Everything is built and committed. Read `docs/thesis/00-STATUS.md` first: it has
 the decision log and the repository map.
 
 - **Verified by running:**
-  - the server (24 xUnit tests);
+  - the server (28 xUnit tests);
   - the NAT testbed in Docker (6 scenarios, 36/36 player pairs, 14 direct / 22 relayed);
   - Terraform (offline tests, plus a boot test of the real user data);
   - **one live AWS deployment** (health check, HELLO/PROBE over the internet, relay, logs), destroyed afterwards.
-- **NOT verified: the Unity code has never been compiled.** It was written on a Mac without Unity.
-  Only the edited files' syntax was checked. Nobody has checked whether anything is Windows-specific.
+  - **the game in Unity on Windows (2026-12-13)**: up to 5 copies on one PC, LAN and a local lobby server, joins, passwords, scores and host migration.
+- **NOT verified:** the game over the real internet, migration online, and the NAT testbed after the lobby messages gained fields. See `docs/thesis/00-STATUS.md`.
 
 ## What this session (Windows PC) is for
 Work in this order. Report results to the user before moving on.
-1. **Compile in Unity 6000.3.21f1.** Fix compile errors in:
-   - `Assets/Scripts/Networking/Online/` (`OnlineLobby.cs`, `RelayLayer.cs`, `OnlineProtocol.cs`);
-   - the edited `NetworkManager.cs`, `NetworkConfig.cs`, `LanDiscovery.cs`, `ServerBrowserUI.cs`, `NetworkTestUI.cs`.
-
-   `RelayLayer.cs` and `OnlineProtocol.cs` already compile against the bundled LiteNetLib (the server tests link them). Errors are most likely in the Unity-only glue.
-2. **LAN regression.** Hosting, LAN discovery, joining, play, and both host migrations must still work as before. See `NETWORKING-WALKTHROUGH.md` §15 for multi-instance runs, flags and how to force a migration.
-3. **Online test** against a freshly applied stack (see "AWS" below). Point the game at the server: set `NetworkConfig.rendezvousHost`, or launch a build with `-rendezvous <nlb-dns-name>`. `NetworkTestUI` shows the public endpoint, the NAT type and, per peer, Direct/Relayed. Test in this order:
+1. ~~Compile in Unity 6000.3.21f1.~~ Done.
+2. ~~LAN regression.~~ Done, including both host migrations. See `NETWORKING-WALKTHROUGH.md` §15 for multi-instance runs, flags and how to force a migration.
+3. **Online test** against a freshly applied stack (see "AWS" below). Point the game at the server: set `NetworkConfig.rendezvousHost`, or launch a build with `-rendezvous <nlb-dns-name>`. The same address can be set in Options. The scoreboard (hold Tab) shows the public endpoint, the NAT type and, per peer, Direct/Relayed. Test in this order:
    1. two instances on one PC;
    2. PC + a laptop on a phone hotspot (expect relayed);
    3. a friend at home.
@@ -65,6 +61,9 @@ infra/                              Terraform (terraform-aws-modules), tests in 
 scripts/deploy-server.sh            build linux-arm64, upload release, scale 0→1 or instance-refresh; rollback with <sha>
 .github/workflows/rendezvous.yml    CI (has never run yet)
 docs/thesis/                        thesis notes 00–05 + architecture diagram (tools/gen_arch_diagram.py)
+Assets/Scripts/Networking/GameSession.cs   the only networking API the UI uses
+Assets/Scripts/UI/, Assets/UI/      menus, HUD, scoreboard (UI Toolkit; entry point UIRoot.cs)
+Assets/Scripts/Visuals/, Assets/Art/  pixel art and effects; Aseprite sources in ArtSource/
 NETWORKING-WALKTHROUGH.md           original networking call order + demo/run instructions
 ```
 

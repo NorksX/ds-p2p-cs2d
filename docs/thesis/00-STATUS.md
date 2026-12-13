@@ -1,7 +1,6 @@
-# Thesis work: status and index (updated 2026-12-10)
+# Thesis work: status and index (updated 2026-12-13)
 
-The work is on branch `testing`, pushed to GitHub, and will be tested next on the Windows PC (see `CLAUDE.md`
-in the repo root). The AWS stack was deployed once to verify it and then destroyed. **Nothing is running.**
+The work is on branch `testing`. It now compiles and runs on the Windows PC. The AWS stack was deployed once to verify it and then destroyed. **Nothing is running.**
 
 ## Documents
 | # | Document | Contents |
@@ -23,7 +22,7 @@ in the repo root). The AWS stack was deployed once to verify it and then destroy
 - **Region:** eu-central-1 (Frankfurt), the closest large region for players in Eastern Europe.
 
 ## Done and verified
-- **Server (.NET 8):** 24 xUnit tests pass (protocol over loopback UDP, lobby ownership, plus `RelayLayer` path selection).
+- **Server (.NET 8):** 28 xUnit tests pass (protocol over loopback UDP, lobby ownership, plus `RelayLayer` path selection).
 - **NAT testbed:** all 6 scenarios pass (36/36 peer pairs), with the expected Direct/Relayed paths. Last rerun 2026-11-27, after two server fixes:
   - lobby ownership: only the endpoint that opened a lobby may update or close it;
   - timeouts on a monotonic clock: a Docker VM clock jump had caused spurious `NORELAY` replies.
@@ -39,15 +38,22 @@ in the repo root). The AWS stack was deployed once to verify it and then destroy
   - the instance is unreachable except through the NLB;
   - all resources removed afterwards. Details in 03 §3.5.
 - **CI workflow and scripts:** `actionlint` and `shellcheck` are clean.
-- **Unity:** `.meta` files added for the new `Online/` scripts. All edited Unity files parse as C# 9 (syntax only).
+- **Unity (2026-12-13, Windows, 6000.3.21f1):** compiles without errors. Tested with up to 5 copies of a development build on one PC, some with a local lobby server:
+  - joining with and without a password, wrong password, full lobby, LAN list, online list;
+  - kills and deaths match on every copy, including a late joiner;
+  - host killed and host leaving with 3+ players: the rest continue, and lobby name, password, running time and scores survive;
+  - the migrated lobby is registered again on the lobby server;
+  - leaving, then hosting or joining again without a restart;
+  - proactive (RTT-based) migration with four copies and simulated latency: the nearest player takes over while the old host stays in the game;
+  - options survive a restart.
 
 ## Not yet verified
-- **The Unity scripts have not been compiled in Unity.** Unity is not installed on the Mac, so it will be done on the Windows PC (05 §5.4). Nobody has checked whether the game code has anything Windows-specific.
+- **NAT testbed after the 2026-12-13 protocol change.** Lobby messages gained fields; the server tests pass, but the Docker testbed was not rerun.
 - **The game over the real internet:** home vs. home vs. phone hotspot, collecting `REPORT` data.
 - **The GitHub workflow has not run.** It needs the repo pushed and the variables set (03 §3.8).
 
 ## Next steps
-1. Windows PC: open in Unity 6000.3, fix compile errors if any, LAN regression, then online test against a freshly applied stack.
+1. Online test against a freshly applied stack.
 2. Real-internet test across different networks. Gather `REPORT` data with CloudWatch Logs Insights.
 3. Optional improvements (02 §2.11):
    - upgrading a relayed path back to direct;
@@ -58,7 +64,9 @@ in the repo root). The AWS stack was deployed once to verify it and then destroy
 ## Repository map (new or changed)
 ```
 Assets/Scripts/Networking/Online/   OnlineProtocol.cs, RelayLayer.cs (shared), OnlineLobby.cs (Unity)
-Assets/Scripts/Networking/          NetworkManager.cs, NetworkConfig.cs, LanDiscovery.cs, ServerBrowserUI.cs, NetworkTestUI.cs (small edits)
+Assets/Scripts/Networking/          NetworkManager.cs, NetworkConfig.cs, LanDiscovery.cs (small edits); GameSession.cs (API for the UI), ScoreBoard.cs
+Assets/Scripts/UI/, Assets/UI/      menus, HUD and scoreboard (UI Toolkit)
+Assets/Scripts/Visuals/, Assets/Art/ pixel art and effects; Aseprite sources in ArtSource/
 Server/Rendezvous/                  the server (.NET 8 console app)
 Server/Rendezvous.Tests/            xUnit tests (server + RelayLayer)
 Tools/NatTestbed/                   Docker NAT testbed + headless peer

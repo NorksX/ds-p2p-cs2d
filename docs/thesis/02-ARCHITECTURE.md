@@ -46,12 +46,12 @@ a `NetDataWriter` body whose first field is a string tag.
 
 | Tag | Direction | Body | Purpose |
 |---|---|---|---|
-| `HELLO` | client → server, every 5 s | playerId, natType | Registration + keepalive (CGNAT mappings can expire after 10–35 s idle) |
-| `WELCOME` | server → client | your ip, your port | "This is how I see you" (STUN-like) |
+| `HELLO` | client → server, every 5 s | playerId, natType, timestamp | Registration + keepalive (CGNAT mappings can expire after 10–35 s idle) |
+| `WELCOME` | server → client | your ip, your port, the HELLO's timestamp | "This is how I see you" (STUN-like); the echoed timestamp gives the client its RTT to the server |
 | `PROBE` → `PROBED` | client ↔ server **port 7001** | your ip, your port | NAT classification (§2.5) |
-| `HOST` | host → server, every 2 s | lobbyId, name, players, max, natType | Advertise a lobby (soft state, expires after 10 s) |
+| `HOST` | host → server, every 2 s | lobbyId, name, players, max, natType, host name, has password, seconds running, host RTT | Advertise a lobby (soft state, expires after 10 s) |
 | `UNHOST` | host → server | lobbyId | Withdraw |
-| `LIST` → `LOBBIES` | client ↔ server | lobby list incl. host public endpoint + NAT type | Server browser |
+| `LIST` → `LOBBIES` | client ↔ server | lobby list: the `HOST` fields + host public endpoint | Server browser. The password itself never reaches the server, only the flag. Ping is estimated as client↔server RTT + host↔server RTT |
 | `JOIN` | client → server | lobbyId | Ask to be introduced |
 | `PUNCH` | server → host | joiner ip, port, natType | "Start sending to this joiner" |
 | `JOINING` | server → client | host ip, port, natType | "Dial the host now" |
@@ -152,15 +152,16 @@ the mesh, the paths already exist.
 | `NetworkManager.StopSocket` | `relayLayer.Reset()` after `Stop()` | A new socket means new mappings, so forget all paths |
 | `NetworkManager.OnNetworkReceiveUnconnected` | Offer packets to `OnlineLobby` first | Server replies use the same socket |
 | `NetworkConfig` | `rendezvousHost`, `rendezvousPort` (+ CLI `-rendezvous host[:port]`) | Empty means LAN-only, behaving exactly as before |
-| `DiscoveredHost`, `ServerBrowserUI` | `[ONLINE]` lobbies listed next to `[LAN]` ones; joining goes through `OnlineLobby.Join` | UI |
-| `NetworkTestUI` | Shows public endpoint, NAT type, and Direct/Relayed per peer | Demo visibility |
+| `GameSession` | One small API for the menus (host, list, join, leave, scoreboard) over `NetworkManager`, `LanDiscovery` and `OnlineLobby` | The UI does not touch networking internals |
+| `JoinGameScreen` | Online lobbies listed next to LAN ones; joining goes through `OnlineLobby.Join` | UI |
+| `ScoreboardView` (hold Tab) | Public endpoint, NAT type, and ping and Direct/Relayed per peer | Demo visibility |
 
 ## 2.10 Server design notes
 - **Soft state only.** Lobbies and registrations are refreshed every 2–5 s and expire after 10–60 s, like DNS TTLs or SIP registrations. A restarted or replaced server is fully repopulated within about 5 s, so no database is needed and none is used.
 - **Abuse resistance.** A UDP service that answers spoofable requests can be used for reflection:
   - the relay forwards only between registered endpoints, with a 256 KB/s per-sender token bucket;
   - control messages are rate-limited per source IP (20/s, burst 40);
-  - LIST replies are capped at 20 lobbies;
+  - LIST replies are capped at 20 lobbies and 1200 bytes;
   - **a live lobby belongs to the endpoint that opened it.** `HOST` or `UNHOST` for that lobby id from any other endpoint is ignored (`HostRejected`). Otherwise anyone who read the id from `LIST` could take the lobby over and have joiners punch towards them. Host migration is unaffected: a migrated host advertises a new lobby under its own id.
 
   Remaining weakness: the source address is trusted without a handshake.
