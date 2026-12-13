@@ -36,6 +36,12 @@ public class SessionRosterMessage : INetworkMessage
 {
     public List<RosterEntry> entries = new List<RosterEntry>();
 
+    // Session settings ride along so whoever is elected next enforces the same password and
+    // re-advertises the same lobby. Members only - none of this goes into a public listing.
+    public string lobbyName = "";
+    public string password = "";
+    public float secondsRunning;
+
     public SessionRosterMessage() { }
 
     public SessionRosterMessage(List<RosterEntry> entries)
@@ -57,6 +63,10 @@ public class SessionRosterMessage : INetworkMessage
             writer.Write(e.listenPort);
             writer.Write(e.isHost);
         }
+
+        writer.Write(lobbyName ?? "");
+        writer.Write(password ?? "");
+        writer.Write(secondsRunning);
     }
 
     public void Deserialize(BinaryReader reader)
@@ -74,5 +84,9 @@ public class SessionRosterMessage : INetworkMessage
                 reader.ReadInt32(),
                 reader.ReadBoolean()));
         }
+
+        lobbyName = reader.ReadString();
+        password = reader.ReadString();
+        secondsRunning = reader.ReadSingle();
     }
 }

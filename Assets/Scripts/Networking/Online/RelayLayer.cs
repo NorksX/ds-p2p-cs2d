@@ -256,8 +256,11 @@ public sealed class RelayLayer : PacketLayerBase
         return IsPublic(endPoint.Address); // the relay cannot reach LAN/loopback addresses anyway
     }
 
-    private static bool IsPublic(IPAddress address)
+    /// <summary>Public IPv4, i.e. a path the relay could carry. LAN, loopback and CGNAT space are not.</summary>
+    public static bool IsPublic(IPAddress address)
     {
+        if (address.AddressFamily != AddressFamily.InterNetwork)
+            return false;
         byte[] b = address.GetAddressBytes();
         if (b[0] == 10 || b[0] == 127) return false;
         if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return false;

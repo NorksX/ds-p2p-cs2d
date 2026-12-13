@@ -81,6 +81,50 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     public int LocalPort => netManager != null ? netManager.LocalPort : 0;
     public int MaxPlayers => config != null ? config.maxPlayers : 4;
 
+    // Session settings. Chosen by whoever hosted first, then carried in every roster, so the host
+    // elected after a migration enforces the same password and re-advertises the same lobby.
+    private string sessionLobbyName = "";
+    private string sessionPassword = "";
+    private float sessionStartedAt; // Time.realtimeSinceStartup on this machine
+
+    // The dial in flight, so its failure is told apart from any other link closing.
+    private NetPeer connectingPeer;
+    private string joinPassword = "";
+    private string lastJoinFailure;
+
+    public string SessionLobbyName => sessionLobbyName;
+    public bool HasPassword => !string.IsNullOrEmpty(sessionPassword);
+    public int SecondsRunning => state == ConnectionState.Disconnected ? -1 : Mathf.Max(0, (int)(Time.realtimeSinceStartup - sessionStartedAt));
+    public ScoreBoard Scores { get; } = new ScoreBoard();
+    public bool UsernameFromCommandLine => !string.IsNullOrEmpty(cliUsername);
+
+    /// <summary>Our smoothed RTT to a participant in whole ms; -1 if not measured yet.</summary>
+    public int GetPingMs(string playerId)
+    {
+        float rtt = quality != null ? quality.EstimatedRttTo(playerId) : -1f;
+        return rtt < 0f ? -1 : Mathf.RoundToInt(rtt);
+    }
+
+    /// <summary>
+    /// The name sent in the join request and shown in the roster. Applies from the next host or
+    /// join (a host's own roster row updates at once). -username on the command line wins.
+    /// </summary>
+    public void SetUsername(string name)
+    {
+        name = OnlineProtocol.ClipName(name);
+        if (string.IsNullOrEmpty(name) || name == localPlayerUsername)
+            return;
+
+        if (!string.IsNullOrEmpty(cliUsername))
+        {
+            Debug.Log($"[NetworkManager] Keeping -username {cliUsername}, ignoring '{name}'");
+            return;
+        }
+
+        localPlayerUsername = name;
+        Debug.Log($"[NetworkManager] I am now {localPlayerUsername} ({localPlayerId})");
+    }
+
 //peer table
 
     private PeerInfo RegisterPeer(string playerId, string username, int spawnSlot, NetPeer peer)
@@ -169,7 +213,13 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         if (!isHost) return;
 
         RebuildRoster();
-        SendMessageToAll(new SessionRosterMessage(roster), DeliveryMethod.ReliableOrdered);
+        SessionRosterMessage message = new SessionRosterMessage(roster)
+        {
+            lobbyName = sessionLobbyName,
+            password = sessionPassword,
+            secondsRunning = Time.realtimeSinceStartup - sessionStartedAt
+        };
+        SendMessageToAll(message, DeliveryMethod.ReliableOrdered);
         ApplyRoster();
 
         // Resend is periodic, so only log when the composition actually changed.
@@ -291,6 +341,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     private string autoHostPort;
     private string autoJoinEndpoint;
     private string cliUsername;
+    private string cliPassword = "";
+    private string cliLobbyName = "";
 
     private float Overridden(string key, float fallback)
     {
@@ -308,7 +360,9 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
             if (flag == "autohost") { autoHostPort = args[i + 1]; continue; }
             if (flag == "autojoin") { autoJoinEndpoint = args[i + 1]; continue; }
-            if (flag == "username") { cliUsername = args[i + 1]; continue; }
+            if (flag == "username") { cliUsername = OnlineProtocol.ClipName(args[i + 1]); continue; }
+            if (flag == "password") { cliPassword = args[i + 1]; continue; }   // used by -autohost and -autojoin
+            if (flag == "lobbyname") { cliLobbyName = args[i + 1]; continue; } // used by -autohost
 
             if (Array.IndexOf(OverridableKeys, flag) < 0) continue;
 
@@ -353,8 +407,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
         if (!string.IsNullOrEmpty(autoHostPort) && int.TryParse(autoHostPort, out int port))
         {
-            Debug.Log($"[NetworkManager] -autohost {port}");
-            HostLobby(port);
+            Debug.Log($"[NetworkManager] -autohost {port}{(cliPassword.Length > 0 ? " (password set)" : "")}");
+            HostLobby(port, cliLobbyName, cliPassword);
             yield break;
         }
 
@@ -384,11 +438,18 @@ public class NetworkManager : MonoBehaviour, INetEventListener
                 yield break;
             }
 
+            // A wrong password will not get any better by retrying.
+            if (lastJoinFailure == RefusedWrongPassword)
+            {
+                Debug.LogError("[NetworkManager] -autojoin refused: wrong -password");
+                yield break;
+            }
+
             if (state == ConnectionState.Disconnected)
             {
                 attempt++;
                 Debug.Log($"[NetworkManager] -autojoin attempt {attempt} -> {parts[0]}:{joinPort}");
-                JoinLobby(parts[0], joinPort);
+                JoinLobby(parts[0], joinPort, cliPassword);
             }
 
             yield return new WaitForSeconds(1f);
@@ -398,6 +459,11 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     }
 
     private const float AutoJoinRetryWindow = 60f;
+
+    // Join failure reasons the UI shows as-is.
+    public const string RefusedWrongPassword = "Wrong password";
+    public const string RefusedFull = "Lobby is full";
+    public const string Unreachable = "Could not reach host";
 
     private float lastHeartbeatSendTime = 0f;
     private float lastRosterResyncTime = 0f;
@@ -422,9 +488,13 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         if (state == ConnectionState.ConnectingToLobby && Time.time > connectAttemptDeadline)
         {
             Debug.LogError("Connection attempt timed out - wrong address or port, or the host is gone");
-            AbortConnectionAttempt();
+            FailJoin(Unreachable);
             return;
         }
+
+        // Reliable, and only on change: kills are rare, and every client keeps the last table.
+        if (isHost && Scores.TakeDirty() && peers.Count > 0)
+            SendMessageToAll(Scores.ToMessage(), DeliveryMethod.ReliableOrdered);
 
         // Heartbeat Logic
         if (state != ConnectionState.Disconnected)
@@ -770,6 +840,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         SendMessageToAll(claimMsg, DeliveryMethod.ReliableOrdered);
 
         BroadcastRoster();
+        Scores.MarkDirty(); // our copy is now the authoritative one
         quality.NoteMigration();
 
         Debug.Log("[HostMigration] Host claim broadcast. I am now the host.");
@@ -974,6 +1045,12 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     /// </summary>
     public bool HostLobby(int port)
     {
+        return HostLobby(port, "", "");
+    }
+
+    /// <summary>Host with a lobby name (empty = "{username}'s game") and a password (empty = open).</summary>
+    public bool HostLobby(int port, string lobbyName, string password)
+    {
         if (state != ConnectionState.Disconnected)
         {
             Debug.LogWarning("Cannot host lobby - already connected");
@@ -985,16 +1062,24 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             StopSocket();
 
         bool success = netManager.Start(port);
-        
+
         if (success)
         {
+            lobbyName = OnlineProtocol.ClipName(lobbyName);
+            sessionLobbyName = lobbyName.Length > 0 ? lobbyName : OnlineProtocol.ClipName($"{localPlayerUsername}'s game");
+            sessionPassword = password ?? "";
+            sessionStartedAt = Time.realtimeSinceStartup;
+            Scores.Clear();
+            if (ZombieSpawner.Instance != null)
+                ZombieSpawner.Instance.ResetWorld();
+
             isHost = true;
             localSpawnSlot = 0;
             currentHostId = localPlayerId;
             state = ConnectionState.InLobby;
             RebuildRoster();
             ApplyRoster();
-            Debug.Log($"Hosting lobby on port {port}");
+            Debug.Log($"Hosting lobby '{sessionLobbyName}' on port {port}{(HasPassword ? " (password)" : "")}");
         }
         else
         {
@@ -1009,6 +1094,15 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     /// </summary>
     public bool JoinLobby(string hostAddress, int hostPort)
     {
+        return JoinLobby(hostAddress, hostPort, "");
+    }
+
+    /// <summary>
+    /// Dial a host. Any failure - refused, unreachable, timed out - ends in Disconnected and is
+    /// reported through GameSession.JoinFailed.
+    /// </summary>
+    public bool JoinLobby(string hostAddress, int hostPort, string password)
+    {
         // A dial that never completed leaves us in ConnectingToLobby. Abandon it rather than
         // refusing forever - otherwise one failed attempt makes the client unable to retry.
         if (state == ConnectionState.ConnectingToLobby)
@@ -1020,17 +1114,31 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         if (state != ConnectionState.Disconnected)
         {
             Debug.LogWarning($"Cannot join lobby - state is {state}");
+            GameSession.RaiseJoinFailed("Already in a game");
             return false;
         }
+
+        lastJoinFailure = null;
+        joinPassword = password ?? "";
 
         // Reuse an already-open socket: in online mode it is registered with the rendezvous
         // server and its NAT mapping is exactly what the host was told to punch towards.
         // Start() on a running socket would bind a NEW port and throw that mapping away.
         EnsureSocketRunning();
-        NetPeer peer = netManager.Connect(hostAddress, hostPort, "");
+
+        NetPeer peer = null;
+        try
+        {
+            peer = netManager.Connect(hostAddress, hostPort, "");
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"Cannot dial {hostAddress}:{hostPort}: {e.Message}"); // unresolvable name
+        }
 
         if (peer != null)
         {
+            connectingPeer = peer;
             state = ConnectionState.ConnectingToLobby;
             connectAttemptDeadline = Time.time + ConnectTimeoutSeconds;
             Debug.Log($"Connecting to {hostAddress}:{hostPort}");
@@ -1038,7 +1146,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         }
 
         Debug.LogError($"Failed to start a connection to {hostAddress}:{hostPort}");
-        StopSocket();
+        FailJoin(Unreachable);
         return false;
     }
 
@@ -1071,6 +1179,25 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         state = ConnectionState.Disconnected;
         currentHostId = null;
         localSpawnSlot = -1;
+        ClearSession();
+    }
+
+    // Back to Disconnected, then tell the UI why. Runs on the main thread (Update or PollEvents).
+    private void FailJoin(string reason)
+    {
+        Debug.LogWarning($"[NetworkManager] Join failed: {reason}");
+        lastJoinFailure = reason;
+        AbortConnectionAttempt();
+        GameSession.RaiseJoinFailed(reason);
+    }
+
+    private void ClearSession()
+    {
+        sessionLobbyName = "";
+        sessionPassword = "";
+        joinPassword = "";
+        connectingPeer = null;
+        Scores.Clear();
     }
     
     /// <summary>
@@ -1103,6 +1230,11 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         isHost = false;
         currentHostId = null;
         localSpawnSlot = -1;
+        ClearSession();
+
+        // Mirrored or simulated, the zombies belong to the session we just left.
+        if (ZombieSpawner.Instance != null)
+            ZombieSpawner.Instance.ResetWorld();
 
         Debug.Log("Left lobby");
     }
@@ -1172,18 +1304,34 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             // Identify ourselves regardless of whether the endpoint matched. Inferring identity
             // from an address is fragile, and a mesh peer that never registers gets dialled
             // again every retry round - which is the reconnect spam.
-            JoinLobbyRequest identity = new JoinLobbyRequest(localPlayerId, localPlayerUsername, netManager.LocalPort);
+            // The session password, because the peer may already have won and will then treat
+            // this as a join.
+            JoinLobbyRequest identity = new JoinLobbyRequest(localPlayerId, localPlayerUsername, netManager.LocalPort, sessionPassword);
             SendMessage(identity, peer, DeliveryMethod.ReliableOrdered);
             return;
         }
 
-        JoinLobbyRequest request = new JoinLobbyRequest(localPlayerId, localPlayerUsername, netManager.LocalPort);
+        JoinLobbyRequest request = new JoinLobbyRequest(localPlayerId, localPlayerUsername, netManager.LocalPort, joinPassword);
         SendMessage(request, peer, DeliveryMethod.ReliableOrdered);
     }
     
     public void OnPeerDisconnected(NetPeer peer, DisconnectInfo disconnectInfo)
     {
         Debug.Log($"Peer disconnected: {peer.Address}:{peer.Port}, reason: {disconnectInfo.Reason}");
+
+        // Our dial ended before the host accepted us. A refusing host names the reason in the
+        // disconnect itself; anything else (timeout, rejected, no answer) is "unreachable".
+        if (state == ConnectionState.ConnectingToLobby && peer == connectingPeer)
+        {
+            string reason = Unreachable;
+            if (disconnectInfo.AdditionalData != null
+                && disconnectInfo.AdditionalData.TryGetString(out string sent)
+                && !string.IsNullOrEmpty(sent))
+                reason = sent;
+
+            FailJoin(reason);
+            return;
+        }
 
         PeerInfo peerInfo = FindPeer(peer);
 
@@ -1226,17 +1374,18 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             }
         }
 
-        // Lost the host outright and not migrating - drop back to an empty lobby.
-        if (!isHost && peers.Count == 0 && state != ConnectionState.HostMigration)
-        {
-            state = ConnectionState.Disconnected;
-            roster.Clear();
-            ApplyRoster();
-        }
+        // Lost the host outright and not migrating - back to the menu, ready to host or join.
+        if (!isHost && peers.Count == 0 && state == ConnectionState.InLobby)
+            LeaveLobby();
     }
     
     public void OnNetworkReceive(NetPeer peer, NetPacketReader reader, byte channelNumber, DeliveryMethod deliveryMethod)
     {
+        // Leaving from inside a network callback does not stop the rest of that PollEvents batch;
+        // a late roster or zombie state would respawn the session we just left.
+        if (state == ConnectionState.Disconnected)
+            return;
+
         byte[] data = reader.GetRemainingBytes();
         INetworkMessage message = MessageSerializer.Deserialize(data);
 
@@ -1349,6 +1498,11 @@ public class NetworkManager : MonoBehaviour, INetEventListener
                 HandleHostClaim((HostClaimMessage)message, peer);
                 break;
 
+            case MessageType.ScoreTable:
+                if (!isHost)
+                    Scores.Apply((ScoreTableMessage)message);
+                break;
+
             // Gameplay messages are intentionally not handled here - NetworkStateHost,
             // NetworkStateReceiver and NetworkShootReceiver take them off OnMessageReceived.
             case MessageType.InputCommand:
@@ -1371,6 +1525,14 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             // reachable for the election and is not dialled again next round.
             if ((state == ConnectionState.HostMigration || proactiveElectionActive) && !peers.ContainsKey(request.playerId))
             {
+                // Every member knows the password, so this only stops strangers slipping in
+                // while nobody is host.
+                if (!PasswordMatches(request))
+                {
+                    RefuseJoin(peer, request.playerUsername, RefusedWrongPassword);
+                    return;
+                }
+
                 RosterEntry known = FindRosterEntry(request.playerId);
 
                 PeerInfo meshPeer = RegisterPeer(
@@ -1390,10 +1552,13 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
         if (slot < 0)
         {
-            JoinLobbyResponse full = new JoinLobbyResponse(false, -1, "Lobby is full", localPlayerId);
-            SendMessage(full, peer, DeliveryMethod.ReliableOrdered);
-            peer.Disconnect();
-            Debug.Log($"Rejected {request.playerUsername}: no free spawn slot");
+            RefuseJoin(peer, request.playerUsername, RefusedFull);
+            return;
+        }
+
+        if (!PasswordMatches(request))
+        {
+            RefuseJoin(peer, request.playerUsername, RefusedWrongPassword);
             return;
         }
 
@@ -1407,6 +1572,22 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
         OnPeerJoined?.Invoke(peerInfo);
         BroadcastRoster();
+        Scores.MarkDirty(); // the newcomer needs the table too
+    }
+
+    private bool PasswordMatches(JoinLobbyRequest request)
+    {
+        return string.IsNullOrEmpty(sessionPassword) || request.password == sessionPassword;
+    }
+
+    // The reason rides on the disconnect packet itself: a reliable message queued just before
+    // Disconnect() races it and is usually lost, so a separate JoinLobbyResponse is no use.
+    private void RefuseJoin(NetPeer peer, string username, string reason)
+    {
+        NetDataWriter why = new NetDataWriter();
+        why.Put(reason);
+        peer.Disconnect(why);
+        Debug.Log($"Rejected {username}: {reason}");
     }
     
     private void HandleJoinLobbyResponse(JoinLobbyResponse response, NetPeer peer)
@@ -1415,7 +1596,13 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         
         if (response.accepted)
         {
+            // Until the first roster confirms it. Not for a survivor re-accepted by a new host,
+            // whose session password is already the right one.
+            if (state == ConnectionState.ConnectingToLobby)
+                sessionPassword = joinPassword;
+
             state = ConnectionState.InLobby;
+            connectingPeer = null;
             localSpawnSlot = response.assignedPlayerPosition;
 
             // Track the host as a peer so SendMessageToAll reaches it.
@@ -1425,10 +1612,10 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
             Debug.Log($"Joined lobby! Assigned slot: {localSpawnSlot}, host={currentHostId}");
         }
-        else
+        else if (state == ConnectionState.ConnectingToLobby)
         {
-            Debug.LogWarning($"Join rejected: {response.reason}");
-            LeaveLobby();
+            // Current hosts refuse via the disconnect data; this covers an explicit refusal too.
+            FailJoin(string.IsNullOrEmpty(response.reason) ? Unreachable : response.reason);
         }
     }
     
@@ -1448,6 +1635,9 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         if (isHost) return;
 
         roster = message.entries;
+        sessionLobbyName = message.lobbyName;
+        sessionPassword = message.password;
+        sessionStartedAt = Time.realtimeSinceStartup - message.secondsRunning;
 
         // The host leaves its own address blank, so patch in the one we reached it on.
         foreach (var e in roster)

@@ -180,7 +180,8 @@ public class PlayerController : MonoBehaviour
             ZombieHealth zombie = hit.collider.GetComponent<ZombieHealth>();
             if (zombie != null)
             {
-                zombie.TakeDamage(2);
+                NetworkedPlayer shooter = GetComponent<NetworkedPlayer>();
+                zombie.TakeDamage(2, shooter != null ? shooter.playerId : null);
             }
         }
 

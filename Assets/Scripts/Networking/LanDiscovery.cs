@@ -16,12 +16,20 @@ public struct DiscoveredHost
 
     // Internet lobbies only (OnlineLobby); null/0 for LAN hosts.
     public string lobbyId;
-    public string name;
     public byte hostNat;
+
+    // Both kinds.
+    public string name;            // lobby name
+    public string hostName;
+    public bool hasPassword;
+    public int secondsRunning;     // as of lastSeen; -1 = unknown
+    public int pingMs;             // -1 = unknown
+    public bool pingIsEstimate;    // online: our RTT to the server + the host's
 
     public bool IsOnline => !string.IsNullOrEmpty(lobbyId);
     public bool IsFull => players >= maxPlayers;
     public string Endpoint => $"{address}:{port}";
+    public int MinutesRunning => secondsRunning < 0 ? -1 : (int)((secondsRunning + Time.time - lastSeen) / 60f);
 }
 
 /// <summary>
@@ -117,6 +125,7 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
 
         writer.Reset();
         writer.Put(RequestTag);
+        writer.Put(System.Diagnostics.Stopwatch.GetTimestamp()); // echoed in the answer: the ping column
 
         if (!manager.SendBroadcast(writer, discoveryPort))
             Debug.LogWarning("[LanDiscovery] Broadcast failed");
@@ -151,7 +160,8 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
 
         if (tag == RequestTag)
         {
-            AnswerSearch(remoteEndPoint);
+            reader.TryGetLong(out long stamp);
+            AnswerSearch(remoteEndPoint, stamp);
             return;
         }
 
@@ -159,9 +169,10 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
             RecordHost(remoteEndPoint, reader);
     }
 
-    private void AnswerSearch(IPEndPoint asker)
+    private void AnswerSearch(IPEndPoint asker, long stamp)
     {
-        if (NetworkManager.Instance == null || !NetworkManager.Instance.IsHost)
+        NetworkManager nm = NetworkManager.Instance;
+        if (nm == null || !nm.IsHost)
             return;
 
         writer.Reset();
@@ -169,9 +180,14 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
 
         // The real game port, which is NOT the discovery port and NOT necessarily gamePort:
         // a migrated host is still on the ephemeral port it bound as a client.
-        writer.Put(NetworkManager.Instance.LocalPort);
-        writer.Put(NetworkManager.Instance.Roster.Count);
-        writer.Put(NetworkManager.Instance.MaxPlayers);
+        writer.Put(nm.LocalPort);
+        writer.Put(nm.Roster.Count);
+        writer.Put(nm.MaxPlayers);
+        writer.Put(stamp);
+        writer.Put(OnlineProtocol.ClipName(nm.SessionLobbyName));
+        writer.Put(OnlineProtocol.ClipName(nm.LocalUsername));
+        writer.Put(nm.HasPassword);
+        writer.Put(nm.SecondsRunning); // an age, not a time: the two clocks are unrelated
 
         manager.SendUnconnectedMessage(writer, asker);
     }
@@ -188,6 +204,15 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
                 maxPlayers = reader.GetInt(),
                 lastSeen = Time.time
             };
+
+            // Round trip of our own FIND, so it includes up to a frame of polling at each end -
+            // the same as the in-game RTT probes.
+            long stamp = reader.GetLong();
+            host.pingMs = stamp == 0 ? -1 : (int)((System.Diagnostics.Stopwatch.GetTimestamp() - stamp) * 1000 / System.Diagnostics.Stopwatch.Frequency);
+            host.name = reader.GetString();
+            host.hostName = reader.GetString();
+            host.hasPassword = reader.GetBool();
+            host.secondsRunning = reader.GetInt();
 
             // Log only on first sight - the source address is whichever adapter the host
             // answered from, which on a machine with a VPN adapter may not be reachable.

@@ -1,11 +1,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using LiteNetLib;
 using LiteNetLib.Utils;
 using UnityEngine;
+using Debug = UnityEngine.Debug;
 
 /// <summary>
 /// Client side of the internet lobby / rendezvous service.
@@ -16,13 +18,14 @@ using UnityEngine;
 ///
 /// Responsibilities:
 ///  1. Keepalive/registration (HELLO every few seconds) - keeps our CGNAT mapping alive and
-///     lets the relay forward to us.
+///     lets the relay forward to us. WELCOME echoes the HELLO's timestamp: our RTT to the server.
 ///  2. NAT classification (HELLO to port P, PROBE to port P+1, compare the public ports).
 ///  3. While hosting: advertise the lobby (HOST), answer the server's PUNCH requests.
 ///  4. Browsing: LIST, and JOIN -> dial the host's public endpoint.
 ///
-/// Inactive (and the game behaves exactly as before) unless a rendezvous host is configured,
-/// either in NetworkConfig.rendezvousHost or with -rendezvous host[:port] on the command line.
+/// Inactive (and the game behaves exactly as before) unless a rendezvous address is set: in
+/// NetworkConfig.rendezvousHost, with -rendezvous host[:port] (which then cannot be changed), or
+/// at runtime through GameSession.ServerAddress.
 /// </summary>
 public class OnlineLobby : MonoBehaviour
 {
@@ -31,6 +34,7 @@ public class OnlineLobby : MonoBehaviour
     private const float HelloInterval = 5f;   // CGNAT UDP mappings can expire after ~10-35 s idle
     private const float HostInterval = 2f;
     private const float LobbyListTtl = 4f;
+    private const float JoinReplyTimeout = 3f;
     private const int PunchCount = 6;
     private const float PunchSpacing = 0.15f;
 
@@ -38,6 +42,20 @@ public class OnlineLobby : MonoBehaviour
     private RelayLayer relay;
     private IPEndPoint server;
     private IPEndPoint probeServer;
+
+    // "host[:port]", "" = LAN only. A switch requested mid-game is queued until we are back in the
+    // menu: relayed peers of the running game depend on the current server.
+    private string address = "";
+    private string queuedAddress;
+    private bool addressLocked;     // -rendezvous on the command line
+    private bool addressSetByUser;
+    private bool started;
+
+    private readonly object resolveGate = new object();
+    private int resolveGeneration;  // a lookup for an address we have since left is ignored
+    private IPEndPoint resolvedServer;
+    private bool resolving;
+    private bool resolveFailed;
 
     private int boundPort;
     private float nextHello;
@@ -49,6 +67,12 @@ public class OnlineLobby : MonoBehaviour
     private int probedPort = -1;
     private byte natType = OnlineProtocol.NatUnknown;
     private string publicEndpoint = "";
+    private float serverRttMs = -1f;
+
+    // JOIN sent, JOINING/NOLOBBY not back yet.
+    private string joiningLobbyId;
+    private string joinPassword = "";
+    private float joinDeadline;
 
     private readonly NetDataWriter writer = new NetDataWriter();
     private readonly List<DiscoveredHost> lobbies = new List<DiscoveredHost>();
@@ -60,12 +84,60 @@ public class OnlineLobby : MonoBehaviour
     public IEnumerable<DiscoveredHost> Hosts =>
         Time.time - lobbiesReceivedAt < LobbyListTtl ? lobbies : (IEnumerable<DiscoveredHost>)Array.Empty<DiscoveredHost>();
 
+    /// <summary>The address in effect, or the one queued to take effect after leaving the game.</summary>
+    public string ServerAddress
+    {
+        get
+        {
+            if (started || addressSetByUser)
+                return queuedAddress ?? address;
+            return CommandLineValue("-rendezvous") ?? (NetworkManager.Instance != null ? NetworkManager.Instance.RendezvousHost : "");
+        }
+    }
+
+    public bool ServerAddressLocked => started ? addressLocked : CommandLineValue("-rendezvous") != null;
+
+    /// <summary>JOIN sent, no answer from the server yet.</summary>
+    public bool IsJoining => joiningLobbyId != null;
+
+    /// <summary>Forget a JOIN in flight, so a late JOINING does not start a dial after the player gave up.</summary>
+    public void CancelJoin() => joiningLobbyId = null;
+
+    /// <summary>Smoothed RTT to the rendezvous server in ms; -1 until the first WELCOME.</summary>
+    public int ServerRttMs => serverRttMs < 0f ? -1 : Mathf.RoundToInt(serverRttMs);
+
     public string NatDescription => natType switch
     {
         OnlineProtocol.NatEndpointIndependent => "cone NAT (direct P2P)",
         OnlineProtocol.NatSymmetric => "symmetric NAT (relayed)",
         _ => "NAT type unknown"
     };
+
+    /// <summary>One line for the UI, e.g. "Online - 1.2.3.4:5000 - cone NAT (direct P2P)".</summary>
+    public string StatusText
+    {
+        get
+        {
+            string text;
+            if (string.IsNullOrEmpty(address))
+                text = "LAN only";
+            else if (server == null)
+                text = ResolveFailed ? $"Server {address} not found - LAN only" : $"Looking up {address}...";
+            else if (publicEndpoint.Length == 0)
+                text = $"Contacting {address}...";
+            else
+                text = $"Online - {publicEndpoint} - {NatDescription}";
+
+            if (queuedAddress != null)
+                text += $" (switching to {(queuedAddress.Length > 0 ? queuedAddress : "LAN only")} after this game)";
+            return text;
+        }
+    }
+
+    private bool ResolveFailed
+    {
+        get { lock (resolveGate) return resolveFailed; }
+    }
 
     private void Awake()
     {
@@ -81,22 +153,128 @@ public class OnlineLobby : MonoBehaviour
     {
         nm = NetworkManager.Instance;
         relay = nm != null ? nm.Relay : null;
+        started = true;
 
-        string configured = CommandLineValue("-rendezvous") ?? nm?.RendezvousHost;
-        if (relay == null || string.IsNullOrWhiteSpace(configured))
+        // -rendezvous beats a value the UI set before we existed, which beats the config asset.
+        string cli = CommandLineValue("-rendezvous");
+        if (cli != null)
+        {
+            addressLocked = true;
+            Apply(cli);
+        }
+        else if (addressSetByUser || GameSession.TakePendingServerAddress(out address))
+        {
+            addressSetByUser = true;
+            Apply(address);
+        }
+        else
+        {
+            Apply(nm?.RendezvousHost);
+        }
+    }
+
+    /// <summary>
+    /// Switch rendezvous server at runtime ("host" or "host:port"; "" = LAN only). Applies at once
+    /// in the menu, or after leaving when called mid-game. Ignored if -rendezvous was given.
+    /// </summary>
+    public void SetServerAddress(string value)
+    {
+        value = value?.Trim() ?? "";
+
+        if (addressLocked)
+        {
+            Debug.Log($"[Online] -rendezvous {address} was given on the command line; ignoring '{value}'");
+            return;
+        }
+
+        addressSetByUser = true;
+
+        if (!started)
+        {
+            address = value; // Start applies it
+            return;
+        }
+
+        if (nm != null && nm.State != ConnectionState.Disconnected)
+        {
+            queuedAddress = value == address ? null : value;
+            if (queuedAddress != null)
+                Debug.Log($"[Online] Server change to '{value}' applies after leaving this game");
+            return;
+        }
+
+        queuedAddress = null;
+
+        // Same address and already working (or on its way): nothing to do. After a failed lookup
+        // setting it again retries.
+        if (value == address && (value.Length == 0 || server != null || IsResolving()))
+            return;
+
+        Apply(value);
+    }
+
+    private bool IsResolving()
+    {
+        lock (resolveGate) return resolving;
+    }
+
+    // Leave the old server cleanly, forget everything learned through it, start on the new one.
+    private void Apply(string value)
+    {
+        value = value?.Trim() ?? "";
+
+        if (advertising && server != null)
+        {
+            Begin(OnlineProtocol.Unhost);
+            writer.Put(advertisedLobbyId);
+            Send(server);
+        }
+
+        advertising = false;
+        server = probeServer = null;
+        welcomePort = probedPort = -1;
+        natType = OnlineProtocol.NatUnknown;
+        publicEndpoint = "";
+        serverRttMs = -1f;
+        lobbies.Clear();
+        lobbiesReceivedAt = -100f;
+        joiningLobbyId = null;
+        boundPort = 0;
+        address = value;
+
+        if (relay != null)
+        {
+            relay.Server = null;
+            relay.ForceRelay = false;
+            relay.Reset();
+        }
+
+        int generation;
+        lock (resolveGate)
+        {
+            generation = ++resolveGeneration;
+            resolvedServer = null;
+            resolving = false;
+            resolveFailed = false;
+        }
+
+        if (relay == null || value.Length == 0)
         {
             Debug.Log("[Online] No rendezvous server configured - LAN only");
             return;
         }
 
         int port = nm.RendezvousPort;
-        string host = configured.Trim();
+        string host = value;
         int colon = host.LastIndexOf(':');
         if (colon > 0 && int.TryParse(host.Substring(colon + 1), out int p))
         {
             port = p;
             host = host.Substring(0, colon);
         }
+
+        lock (resolveGate)
+            resolving = true;
 
         // DNS can block for seconds; keep it off the main thread.
         System.Threading.Tasks.Task.Run(() =>
@@ -113,22 +291,48 @@ public class OnlineLobby : MonoBehaviour
             return null;
         }).ContinueWith(t =>
         {
-            pendingServer = t.Result;
+            lock (resolveGate)
+            {
+                if (generation != resolveGeneration)
+                    return;
+                resolving = false;
+                resolvedServer = t.Result;
+                resolveFailed = t.Result == null;
+            }
             if (t.Result == null)
                 Debug.LogError($"[Online] Could not resolve {host} - LAN only");
         });
         Debug.Log($"[Online] Resolving rendezvous server {host}:{port}");
     }
 
-    private volatile IPEndPoint pendingServer;
-
     private void Update()
     {
+        if (nm == null)
+            return;
+
+        if (queuedAddress != null && nm.State == ConnectionState.Disconnected)
+        {
+            string next = queuedAddress;
+            queuedAddress = null;
+            Apply(next);
+        }
+
+        if (joiningLobbyId != null && Time.time > joinDeadline)
+        {
+            Debug.LogWarning($"[Online] No answer to JOIN {joiningLobbyId}");
+            joiningLobbyId = null;
+            GameSession.RaiseJoinFailed("Could not reach the lobby server");
+        }
+
         if (server == null)
         {
-            if (pendingServer == null)
+            lock (resolveGate)
+            {
+                server = resolvedServer;
+                resolvedServer = null;
+            }
+            if (server == null)
                 return;
-            server = pendingServer;
             probeServer = new IPEndPoint(server.Address, server.Port + OnlineProtocol.ProbePortOffset);
             relay.Server = server;
             Debug.Log($"[Online] Rendezvous server is {server}");
@@ -175,8 +379,29 @@ public class OnlineLobby : MonoBehaviour
     /// <summary>Join an internet lobby: the server tells the host to punch towards us, we dial the host.</summary>
     public void Join(DiscoveredHost host)
     {
-        if (server == null || string.IsNullOrEmpty(host.lobbyId)) return;
+        Join(host, "");
+    }
+
+    /// <summary>As <see cref="Join(DiscoveredHost)"/>; the password goes to the host only, never to the server.</summary>
+    public void Join(DiscoveredHost host, string password)
+    {
+        if (server == null || string.IsNullOrEmpty(host.lobbyId))
+        {
+            GameSession.RaiseJoinFailed("Not connected to the lobby server");
+            return;
+        }
+
+        if (nm.State == ConnectionState.InLobby || nm.State == ConnectionState.HostMigration)
+        {
+            GameSession.RaiseJoinFailed("Already in a game");
+            return;
+        }
+
         nm.EnsureSocketRunning();
+        joiningLobbyId = host.lobbyId;
+        joinPassword = password ?? "";
+        joinDeadline = Time.time + JoinReplyTimeout;
+
         Begin(OnlineProtocol.Join);
         writer.Put(host.lobbyId);
         Send(server);
@@ -204,7 +429,10 @@ public class OnlineLobby : MonoBehaviour
     /// <summary>Called by NetworkManager for every unconnected packet. Returns true if it was ours.</summary>
     public bool HandleUnconnected(IPEndPoint from, NetPacketReader reader)
     {
-        if (server == null || !from.Address.Equals(server.Address))
+        // Port too, not just the address: with a server on this machine the players share its IP,
+        // and their RTT probes would be swallowed here.
+        if (server == null || !from.Address.Equals(server.Address)
+            || (from.Port != server.Port && from.Port != probeServer.Port))
             return false;
 
         if (!reader.TryGetString(out string tag))
@@ -217,6 +445,8 @@ public class OnlineLobby : MonoBehaviour
                 string ip = reader.GetString();
                 welcomePort = reader.GetInt();
                 publicEndpoint = $"{ip}:{welcomePort}";
+                if (reader.TryGetLong(out long stamp) && stamp != 0)
+                    NoteServerRtt(stamp);
                 Classify();
                 break;
             }
@@ -238,9 +468,17 @@ public class OnlineLobby : MonoBehaviour
                 int port = reader.GetInt();
                 byte hostNat = reader.GetByte();
 
-                // A duplicate JOINING (double click) must not restart the dial: JoinLobby would
-                // abandon the attempt in flight and rebind the socket, i.e. move away from the
-                // very endpoint the host was just told to punch towards.
+                // Only the JOIN we are waiting for: a late answer after we gave up (or a
+                // duplicate from a double click) must not start a dial nobody asked for any more.
+                if (lobbyId != joiningLobbyId)
+                {
+                    Debug.Log($"[Online] Ignoring JOINING for {lobbyId}: not waiting for it");
+                    break;
+                }
+                joiningLobbyId = null;
+
+                // Restarting a dial would rebind the socket, i.e. move away from the very
+                // endpoint the host was just told to punch towards.
                 if (nm.State != ConnectionState.Disconnected)
                 {
                     Debug.Log($"[Online] Ignoring JOINING for {lobbyId}: already {nm.State}");
@@ -253,7 +491,7 @@ public class OnlineLobby : MonoBehaviour
                     relay.MarkRelayed(new IPEndPoint(IPAddress.Parse(ip), port));
 
                 Debug.Log($"[Online] Lobby {lobbyId}: dialling host {ip}:{port} (host NAT {hostNat})");
-                nm.JoinLobby(ip, port);
+                nm.JoinLobby(ip, port, joinPassword);
                 break;
             }
 
@@ -266,8 +504,16 @@ public class OnlineLobby : MonoBehaviour
             }
 
             case OnlineProtocol.NoLobby:
-                Debug.LogWarning($"[Online] Lobby {reader.GetString()} no longer exists");
+            {
+                string lobbyId = reader.GetString();
+                Debug.LogWarning($"[Online] Lobby {lobbyId} no longer exists");
+                if (lobbyId == joiningLobbyId)
+                {
+                    joiningLobbyId = null;
+                    GameSession.RaiseJoinFailed("Lobby no longer exists");
+                }
                 break;
+            }
 
             case OnlineProtocol.Punch:
             {
@@ -301,14 +547,35 @@ public class OnlineLobby : MonoBehaviour
                 players = reader.GetInt(),
                 maxPlayers = reader.GetInt(),
                 hostNat = reader.GetByte(),
+                hostName = reader.GetString(),
+                hasPassword = reader.GetBool(),
+                secondsRunning = reader.GetInt(),
                 lastSeen = Time.time
             };
+
+            // We cannot time the path to a host we have not met, but both legs through the server
+            // are measured: ours, and the host's (it reports it in HOST). A relayed path is exactly
+            // that; a direct one is usually shorter.
+            int hostRtt = reader.GetInt();
+            h.pingMs = hostRtt >= 0 && serverRttMs >= 0f ? hostRtt + ServerRttMs : -1;
+            h.pingIsEstimate = true;
 
             // Our own lobby is not something to join.
             if (h.lobbyId != advertisedLobbyId || !advertising)
                 lobbies.Add(h);
         }
         lobbiesReceivedAt = Time.time;
+    }
+
+    private void NoteServerRtt(long stamp)
+    {
+        double ms = (Stopwatch.GetTimestamp() - stamp) * 1000.0 / Stopwatch.Frequency;
+        if (ms < 0 || ms > 10_000)
+            return; // not our stamp (new socket, stale reply)
+
+        // Smoothed so one slow frame does not swing it; samples come only every HelloInterval,
+        // hence a faster gain than RttStats' 1/8.
+        serverRttMs = serverRttMs < 0f ? (float)ms : 0.75f * serverRttMs + 0.25f * (float)ms;
     }
 
     private void Classify()
@@ -350,16 +617,21 @@ public class OnlineLobby : MonoBehaviour
         nextHost = Time.time + HostInterval;
 
         // Lobby id = current host's player id. After a host migration the new host advertises
-        // under its own id and the old entry expires on the server after a few seconds.
+        // under its own id and the old entry expires on the server after a few seconds. Name,
+        // password flag and running time survive: they travel in the roster.
         advertisedLobbyId = nm.LocalPlayerId;
         advertising = true;
 
         Begin(OnlineProtocol.Host);
         writer.Put(advertisedLobbyId);
-        writer.Put($"{nm.LocalUsername}'s game");
+        writer.Put(OnlineProtocol.ClipName(nm.SessionLobbyName));
         writer.Put(Mathf.Max(1, nm.Roster.Count));
         writer.Put(nm.MaxPlayers);
         writer.Put(natType);
+        writer.Put(OnlineProtocol.ClipName(nm.LocalUsername));
+        writer.Put(nm.HasPassword);
+        writer.Put(Mathf.Max(0, nm.SecondsRunning));
+        writer.Put(ServerRttMs);
         Send(server);
     }
 
@@ -383,6 +655,7 @@ public class OnlineLobby : MonoBehaviour
         Begin(OnlineProtocol.Hello);
         writer.Put(nm.LocalPlayerId);
         writer.Put(natType);
+        writer.Put(Stopwatch.GetTimestamp());
         Send(server);
     }
 

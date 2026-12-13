@@ -34,9 +34,9 @@ public static class OnlineProtocol
     public const int ProbePortOffset = 1;
 
     // client -> server
-    public const string Hello = "HELLO";       // playerId, natType          (keepalive + registration)
+    public const string Hello = "HELLO";       // playerId, natType, stamp   (keepalive + registration; stamp is echoed for RTT)
     public const string Probe = "PROBE";       // (sent to the probe port)
-    public const string Host = "HOST";         // lobbyId, name, players, maxPlayers, natType
+    public const string Host = "HOST";         // lobbyId, name, players, maxPlayers, natType, hostName, hasPassword, secondsRunning, hostRttMs
     public const string Unhost = "UNHOST";     // lobbyId
     public const string List = "LIST";         //
     public const string Join = "JOIN";         // lobbyId
@@ -44,9 +44,9 @@ public static class OnlineProtocol
     public const string Health = "HEALTH";     // (server self-probe from its own health endpoint; no registration)
 
     // server -> client
-    public const string Welcome = "WELCOME";   // yourIp, yourPort
+    public const string Welcome = "WELCOME";   // yourIp, yourPort, stamp (from the HELLO, 0 if it had none)
     public const string Probed = "PROBED";     // yourIp, yourPort (as seen on the probe port)
-    public const string Lobbies = "LOBBIES";   // count, then {lobbyId, name, ip, port, players, max, natType} * count
+    public const string Lobbies = "LOBBIES";   // count, then {lobbyId, name, ip, port, players, max, natType, hostName, hasPassword, secondsRunning, hostRttMs} * count
     public const string Joining = "JOINING";   // lobbyId, hostIp, hostPort, hostNatType
     public const string NoLobby = "NOLOBBY";   // lobbyId
     public const string Punch = "PUNCH";       // peerIp, peerPort   (host: start sending to this joiner)
@@ -60,4 +60,16 @@ public static class OnlineProtocol
     public const byte NatUnknown = 0;
     public const byte NatEndpointIndependent = 1; // "easy" / cone: punchable
     public const byte NatSymmetric = 2;           // "hard": always relay
+
+    /// Lobby and player names are cut to this many characters, on the client and again on the
+    /// server, so a LOBBIES reply stays small (it is the one reply larger than its request).
+    public const int MaxNameLength = 24;
+
+    public static string ClipName(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return "";
+        name = name.Trim();
+        return name.Length <= MaxNameLength ? name : name.Substring(0, MaxNameLength);
+    }
 }

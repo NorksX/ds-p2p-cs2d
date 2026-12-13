@@ -15,6 +15,7 @@ public enum MessageType : byte
     // 22 was StartGame, retired when spawning became roster-driven.
     ShootEvent = 23,  // Broadcast shooting events
     ZombieState = 24, // Full living-zombie set + wave number, host to clients
+    ScoreTable = 25,  // Kills/deaths per player, host to clients on change
     
     // System messages (100+)
     Heartbeat = 100,

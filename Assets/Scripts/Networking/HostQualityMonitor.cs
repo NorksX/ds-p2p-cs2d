@@ -239,6 +239,12 @@ public class HostQualityMonitor
         return stats;
     }
 
+    /// <summary>Our smoothed RTT (EstimatedRtt) to a participant in ms; -1 before the first reply.</summary>
+    public float EstimatedRttTo(string playerId)
+    {
+        return playerId != null && local.TryGetValue(playerId, out RttStats stats) && stats.HasEstimate ? stats.EstimatedRtt : -1f;
+    }
+
 //costs
 
     /// <summary>

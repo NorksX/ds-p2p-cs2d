@@ -90,6 +90,10 @@ namespace Rendezvous
         public int MaxPlayers;
         public byte HostNat;
         public TimeSpan LastSeen;
+        public string HostName = "";
+        public bool HasPassword;
+        public TimeSpan RunningSince;   // on our clock: clients' clocks differ, so hosts send an age, not a time
+        public int HostRttMs = -1;      // host's own RTT to this server; joiners add theirs for a ping estimate
     }
 
     public sealed class RendezvousServer : IDisposable
@@ -99,6 +103,10 @@ namespace Rendezvous
         public const double RelayBytesPerSecond = 256 * 1024; // per sender; a 4-player 2D game needs ~15 KB/s
         public const double RelayBurstBytes = 512 * 1024;
         private const int MaxLobbiesPerList = 20;
+
+        // LIST is the one request answered with more than it carries. Capping the reply below one
+        // MTU bounds that amplification and keeps it unfragmented (fragments die at many NATs).
+        public const int MaxListReplyBytes = 1200;
 
         // Control messages per source IP. A legitimate client sends ~1/s (HELLO every 5 s, HOST
         // every 2 s, LIST every 1 s while browsing); 20/s with a burst of 40 leaves room for a
@@ -235,9 +243,11 @@ namespace Rendezvous
                         ClientInfo c = Touch(sender);
                         c.PlayerId = reader.GetString();
                         c.Nat = reader.GetByte();
+                        reader.TryGetLong(out long stamp); // client's clock, echoed so it can time the round trip
                         var w = Reply(OnlineProtocol.Welcome);
                         w.Put(sender.Address.ToString());
                         w.Put(sender.Port);
+                        w.Put(stamp);
                         Send(w, sender);
                         break;
                     }
@@ -261,12 +271,19 @@ namespace Rendezvous
                             Lobbies[id] = lobby;
                             Log($"lobby {id} opened by {sender}");
                         }
-                        lobby.Name = reader.GetString();
+                        lobby.Name = OnlineProtocol.ClipName(reader.GetString());
                         lobby.Players = reader.GetInt();
                         lobby.MaxPlayers = reader.GetInt();
                         lobby.HostNat = reader.GetByte();
                         lobby.Host = sender;
                         lobby.LastSeen = MonoClock.Now;
+
+                        // Optional tail; a HOST without it (older client, testbed peer) keeps the defaults.
+                        lobby.HostName = reader.TryGetString(out string hostName) ? OnlineProtocol.ClipName(hostName) : "";
+                        lobby.HasPassword = reader.TryGetBool(out bool hasPassword) && hasPassword;
+                        int seconds = reader.TryGetInt(out int s) ? Math.Clamp(s, 0, 7 * 24 * 3600) : 0;
+                        lobby.RunningSince = lobby.LastSeen - TimeSpan.FromSeconds(seconds);
+                        lobby.HostRttMs = reader.TryGetInt(out int rtt) && rtt >= 0 ? Math.Min(rtt, 10_000) : -1;
                         break;
                     }
 
@@ -284,19 +301,36 @@ namespace Rendezvous
                     case OnlineProtocol.List:
                     {
                         Touch(sender);
-                        var shown = Lobbies.Values.OrderBy(l => l.Name).Take(MaxLobbiesPerList).ToList();
-                        var w = Reply(OnlineProtocol.Lobbies);
-                        w.Put(shown.Count);
-                        foreach (var l in shown)
+                        TimeSpan now = MonoClock.Now;
+                        var body = new NetDataWriter();
+                        var entry = new NetDataWriter();
+                        int count = 0;
+                        int header = Reply(OnlineProtocol.Lobbies).Length + sizeof(int);
+
+                        foreach (var l in Lobbies.Values.OrderBy(l => l.Name).Take(MaxLobbiesPerList))
                         {
-                            w.Put(l.Id);
-                            w.Put(l.Name);
-                            w.Put(l.Host.Address.ToString());
-                            w.Put(l.Host.Port);
-                            w.Put(l.Players);
-                            w.Put(l.MaxPlayers);
-                            w.Put(l.HostNat);
+                            entry.Reset();
+                            entry.Put(l.Id);
+                            entry.Put(l.Name);
+                            entry.Put(l.Host.Address.ToString());
+                            entry.Put(l.Host.Port);
+                            entry.Put(l.Players);
+                            entry.Put(l.MaxPlayers);
+                            entry.Put(l.HostNat);
+                            entry.Put(l.HostName);
+                            entry.Put(l.HasPassword);
+                            entry.Put((int)(now - l.RunningSince).TotalSeconds);
+                            entry.Put(l.HostRttMs);
+
+                            if (header + body.Length + entry.Length > MaxListReplyBytes)
+                                break;
+                            body.Put(entry.Data, 0, entry.Length);
+                            count++;
                         }
+
+                        var w = Reply(OnlineProtocol.Lobbies);
+                        w.Put(count);
+                        w.Put(body.Data, 0, body.Length);
                         Send(w, sender);
                         break;
                     }
@@ -574,9 +608,9 @@ namespace Rendezvous
                 TimeSpan now = MonoClock.Now;
                 sb.Append($"<h2>Rendezvous server</h2><p>up {(now - server.StartedAt):hh\\:mm\\:ss} · control packets {server.ControlPackets} (rate-limited {server.ControlDropped}) · relayed {server.RelayPackets} packets / {server.RelayBytes / 1024.0:F1} KiB · dropped {server.RelayDropped}</p>");
 
-                sb.Append("<h3>Lobbies</h3><table><tr><th>name</th><th>host endpoint</th><th>players</th><th>host NAT</th></tr>");
+                sb.Append("<h3>Lobbies</h3><table><tr><th>name</th><th>host</th><th>host endpoint</th><th>players</th><th>host NAT</th><th>password</th><th>running</th></tr>");
                 foreach (var l in server.Lobbies.Values)
-                    sb.Append($"<tr><td>{WebUtility.HtmlEncode(l.Name)}</td><td>{l.Host}</td><td>{l.Players}/{l.MaxPlayers}</td><td>{Nat(l.HostNat)}</td></tr>");
+                    sb.Append($"<tr><td>{WebUtility.HtmlEncode(l.Name)}</td><td>{WebUtility.HtmlEncode(l.HostName)}</td><td>{l.Host}</td><td>{l.Players}/{l.MaxPlayers}</td><td>{Nat(l.HostNat)}</td><td>{(l.HasPassword ? "yes" : "no")}</td><td>{(now - l.RunningSince).TotalMinutes:F0} min</td></tr>");
                 sb.Append("</table>");
 
                 sb.Append("<h3>Registered clients</h3><table><tr><th>public endpoint</th><th>player</th><th>NAT</th><th>last seen</th><th>relayed out</th></tr>");
@@ -699,17 +733,20 @@ namespace Rendezvous
     {
         private readonly int udpPort;
         private readonly int httpPort;
+        private readonly string bind;
 
-        public HealthEndpoint(int udpPort, int httpPort)
+        // bind "*" = all interfaces (the NLB checks it). Windows reserves "*" for admins, so tests pass "localhost".
+        public HealthEndpoint(int udpPort, int httpPort, string bind = "*")
         {
             this.udpPort = udpPort;
             this.httpPort = httpPort;
+            this.bind = bind;
         }
 
         public void Start()
         {
             var listener = new HttpListener();
-            listener.Prefixes.Add($"http://*:{httpPort}/healthz/");
+            listener.Prefixes.Add($"http://{bind}:{httpPort}/healthz/");
             listener.Start();
             new Thread(() =>
             {

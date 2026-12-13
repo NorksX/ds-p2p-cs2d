@@ -33,6 +33,19 @@ namespace Rendezvous.Tests
         }
 
         [Fact]
+        public void Hello_stamp_is_echoed_in_welcome_for_rtt()
+        {
+            using var c = new TestClient(port);
+            c.Send(OnlineProtocol.Hello, w => { w.Put("alice"); w.Put(OnlineProtocol.NatUnknown); w.Put(123456789L); });
+
+            var r = c.Expect(OnlineProtocol.Welcome);
+            Assert.NotNull(r);
+            r.GetString();
+            r.GetInt();
+            Assert.Equal(123456789L, r.GetLong());
+        }
+
+        [Fact]
         public void Probe_port_reports_the_mapping_seen_on_the_second_port()
         {
             using var c = new TestClient(port);
@@ -51,7 +64,11 @@ namespace Rendezvous.Tests
             using var host = new TestClient(port);
             using var browser = new TestClient(port);
             host.Hello("host");
-            host.Send(OnlineProtocol.Host, w => { w.Put("lobby-1"); w.Put("Host's game"); w.Put(2); w.Put(4); w.Put(OnlineProtocol.NatEndpointIndependent); });
+            host.Send(OnlineProtocol.Host, w =>
+            {
+                w.Put("lobby-1"); w.Put("Friday night"); w.Put(2); w.Put(4); w.Put(OnlineProtocol.NatEndpointIndependent);
+                w.Put("Alice"); w.Put(true); w.Put(125); w.Put(42);
+            });
             Thread.Sleep(100);
 
             browser.Send(OnlineProtocol.List);
@@ -59,12 +76,82 @@ namespace Rendezvous.Tests
             Assert.NotNull(r);
             Assert.Equal(1, r.GetInt());
             Assert.Equal("lobby-1", r.GetString());
-            Assert.Equal("Host's game", r.GetString());
+            Assert.Equal("Friday night", r.GetString());
             Assert.Equal("127.0.0.1", r.GetString());
             Assert.Equal(host.Port, r.GetInt());
             Assert.Equal(2, r.GetInt());
             Assert.Equal(4, r.GetInt());
             Assert.Equal(OnlineProtocol.NatEndpointIndependent, r.GetByte());
+            Assert.Equal("Alice", r.GetString());
+            Assert.True(r.GetBool());
+            Assert.InRange(r.GetInt(), 125, 127);   // aged on the server's clock, never the host's
+            Assert.Equal(42, r.GetInt());
+            Assert.True(r.EndOfData);
+        }
+
+        [Fact]
+        public void Lobby_without_the_optional_fields_is_listed_with_defaults()
+        {
+            using var host = new TestClient(port);
+            host.Send(OnlineProtocol.Host, w => { w.Put("lobby-1"); w.Put("g"); w.Put(1); w.Put(4); w.Put((byte)1); });
+            Thread.Sleep(100);
+
+            host.Send(OnlineProtocol.List);
+            var r = host.Expect(OnlineProtocol.Lobbies);
+            Assert.Equal(1, r.GetInt());
+            for (int i = 0; i < 3; i++) r.GetString();
+            r.GetInt(); r.GetInt(); r.GetInt(); r.GetByte();
+            Assert.Equal("", r.GetString());
+            Assert.False(r.GetBool());
+            Assert.InRange(r.GetInt(), 0, 1);
+            Assert.Equal(-1, r.GetInt());
+        }
+
+        [Fact]
+        public void Names_are_clipped_to_the_protocol_limit()
+        {
+            using var host = new TestClient(port);
+            string longName = new string('x', 200);
+            host.Send(OnlineProtocol.Host, w =>
+            {
+                w.Put("lobby-1"); w.Put(longName); w.Put(1); w.Put(4); w.Put((byte)1);
+                w.Put(longName); w.Put(false); w.Put(0); w.Put(-1);
+            });
+            Thread.Sleep(100);
+
+            host.Send(OnlineProtocol.List);
+            var r = host.Expect(OnlineProtocol.Lobbies);
+            Assert.Equal(1, r.GetInt());
+            r.GetString();
+            Assert.Equal(OnlineProtocol.MaxNameLength, r.GetString().Length);
+            r.GetString(); r.GetInt(); r.GetInt(); r.GetInt(); r.GetByte();
+            Assert.Equal(OnlineProtocol.MaxNameLength, r.GetString().Length);
+        }
+
+        [Fact]
+        public void Lobby_list_reply_stays_under_one_mtu()
+        {
+            using var host = new TestClient(port);
+            string name = new string('n', OnlineProtocol.MaxNameLength);
+            for (int i = 0; i < 20; i++)
+            {
+                string id = Guid.NewGuid().ToString();
+                host.Send(OnlineProtocol.Host, w =>
+                {
+                    w.Put(id); w.Put(name); w.Put(1); w.Put(4); w.Put((byte)1);
+                    w.Put(name); w.Put(false); w.Put(0); w.Put(10);
+                });
+            }
+            Thread.Sleep(200);
+
+            host.Send(OnlineProtocol.List);
+            byte[] raw = host.ReceiveRaw();
+            Assert.NotNull(raw);
+            Assert.True(raw.Length <= RendezvousServer.MaxListReplyBytes, $"reply was {raw.Length} bytes");
+
+            var r = new LiteNetLib.Utils.NetDataReader(raw, 1, raw.Length);
+            Assert.Equal(OnlineProtocol.Lobbies, r.GetString());
+            Assert.InRange(r.GetInt(), 1, 19);      // truncated, not dropped
         }
 
         [Fact]
@@ -214,14 +301,14 @@ namespace Rendezvous.Tests
         public void Health_endpoint_reflects_whether_the_udp_service_answers()
         {
             int healthPort = Ports.FreeTcp();
-            new HealthEndpoint(port, healthPort).Start();
+            new HealthEndpoint(port, healthPort, "localhost").Start();
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
 
-            var ok = http.GetAsync($"http://127.0.0.1:{healthPort}/healthz").Result;
+            var ok = http.GetAsync($"http://localhost:{healthPort}/healthz").Result;
             Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
 
             server.Dispose(); // UDP service gone, HTTP listener still up
-            var bad = http.GetAsync($"http://127.0.0.1:{healthPort}/healthz").Result;
+            var bad = http.GetAsync($"http://localhost:{healthPort}/healthz").Result;
             Assert.Equal(HttpStatusCode.ServiceUnavailable, bad.StatusCode);
         }
     }
