@@ -46,6 +46,10 @@
                         <ui:TextField name="server-address" class="input" max-length="128" placeholder-text="host[:port]" />
                         <ui:Label name="server-address-hint" class="hint" />
                     </ui:VisualElement>
+                    <ui:VisualElement class="setting">
+                        <ui:Button name="send-logs-button" text="Send logs" class="btn" />
+                        <ui:Label name="send-logs-hint" class="hint options__send-hint" />
+                    </ui:VisualElement>
                     <ui:Label text="DEVELOPER" class="section-title section-title--spaced" />
                     <ui:Toggle name="debug-overlay" text="Show debug overlay" class="toggle" />
                     <ui:Label text="Shows the network log on screen. F1 collapses it." class="hint" />

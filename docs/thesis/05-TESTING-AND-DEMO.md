@@ -77,8 +77,9 @@ type.
 
 ## 5.5 Collecting evaluation data
 
-**Main source: `metrics.log` on each player's PC.** The game appends one line per event and sends nothing anywhere.
-The file has no IP addresses, so players can simply pass it on:
+**Main source: `metrics.log` on each player's PC.** The game appends one line per event and sends nothing by itself.
+The player presses **Options → Send logs**, and the whole file goes to the server's log. This also works after Direct games,
+because every player stays connected to the server. The file itself is here, and has no IP addresses:
 
 ```
 %USERPROFILE%\AppData\LocalLow\DefaultCompany\2D Zombie p2p\metrics.log
@@ -93,6 +94,16 @@ The file has no IP addresses, so players can simply pass it on:
 | `handover role=…` | a live host was replaced by a closer one (no interruption) |
 
 Every line starts with a UTC time and `me="<player name>"`.
+
+**Reading what players sent.** The file arrives as `REPORT <ip:port> player=<id> log 3/85 <line> | <line> ...`. Everything is sent
+twice, because UDP can lose messages, and pressing the button again sends it all again, so drop the doubles:
+
+```
+aws logs filter-log-events --log-group-name /rendezvous/server --filter-pattern '" log "' --query 'events[].[message]' --output text \
+  | sed -nE 's/^.* log [0-9]+\/[0-9]+ //p' | sed -E 's/ \| (20[0-9]{2}-)/\n\1/g' | sort -u
+```
+
+Do this **before** `terraform destroy`: the log group is deleted with the stack.
 
 **Direct vs. relayed on the same two PCs:** play once normally, then start one copy with `-forcerelay 1` and join again.
 

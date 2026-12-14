@@ -265,6 +265,32 @@ public static class GameSession
             Net.LeaveLobby();
     }
 
+    /// <summary>
+    /// Send this PC's measurements (metrics.log) to the lobby server's log. Takes a few seconds;
+    /// <paramref name="status"/> gets a line for the player and whether it is still sending.
+    /// </summary>
+    public static void SendLogs(Action<string, bool> status)
+    {
+        OnlineLobby online = OnlineLobby.Instance;
+        if (online == null || !online.IsConnected)
+        {
+            status("Not connected to the server.", false);
+            return;
+        }
+
+        string[] lines = Metrics.ReadAll();
+        if (lines.Length == 0)
+        {
+            status("Nothing to send yet: play a game first.", false);
+            return;
+        }
+
+        online.StartCoroutine(online.SendLog(lines, p => status(
+            p < 0f ? "The server stopped answering. Please try again."
+            : p < 1f ? $"Sending... {p * 100f:0} %"
+            : $"Sent, thank you! ({lines.Length} lines)", p >= 0f && p < 1f)));
+    }
+
     public static void GetPlayers(List<PlayerRow> into)
     {
         into.Clear();

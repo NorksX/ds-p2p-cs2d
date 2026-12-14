@@ -6,8 +6,8 @@ using UnityEngine;
 
 /// <summary>
 /// Measurements for the thesis, one line per event, appended to metrics.log in the game's data
-/// folder (Application.persistentDataPath) on this machine. Nothing is sent anywhere, and no IP
-/// addresses are written, so players can simply pass the file on.
+/// folder (Application.persistentDataPath) on this machine. No IP addresses are written. Nothing is
+/// sent until the player presses Send logs in Options (or passes the file on).
 ///
 ///   nat        type, after the lobby server classified us
 ///   join       ms from pressing Join to being accepted, or the reason it failed
@@ -27,6 +27,7 @@ public class Metrics : MonoBehaviour
     private float nextSample;
 
     private static float Now => Time.realtimeSinceStartup;
+    private static string FilePath => Path.Combine(Application.persistentDataPath, "metrics.log");
 
     private void OnEnable()
     {
@@ -96,11 +97,24 @@ public class Metrics : MonoBehaviour
 
         try
         {
-            File.AppendAllText(Path.Combine(Application.persistentDataPath, "metrics.log"), line + "\n");
+            File.AppendAllText(FilePath, line + "\n");
         }
         catch (IOException)
         {
             // Another copy on this PC is writing right now; the line is still in the player log.
+        }
+    }
+
+    /// <summary>Everything recorded on this PC so far.</summary>
+    public static string[] ReadAll()
+    {
+        try
+        {
+            return File.Exists(FilePath) ? File.ReadAllLines(FilePath) : Array.Empty<string>();
+        }
+        catch (IOException)
+        {
+            return Array.Empty<string>();
         }
     }
 

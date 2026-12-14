@@ -49,7 +49,8 @@ The work is on branch `testing`. It now compiles and runs on the Windows PC. The
   - host killed with four copies at about 280 ms RTT and 10 % packet loss (LiteNetLib's simulation). This exposed an election bug:
     with near-equal RTTs each survivor chose a different candidate, so rounds repeated without a host (2 of 4 runs). Since the fix
     (round 1 by RTT, later rounds by lowest id, and a wait for survivors still connecting) 5 of 5 runs finished, in 1 or 2 rounds.
-- **`metrics.log`:** the game writes NAT type, join time, RTT per player and path, and migration time to a local file (05 §5.5).
+- **`metrics.log`:** the game writes NAT type, join time, RTT per player and path, and migration time to a local file.
+  **Options → Send logs** puts that file into the server's log (05 §5.5).
 - **Deploying from Windows:** shell scripts and the EC2 user data are pinned to LF line endings, and the deploy script keeps the SSM
   parameter name intact in Git Bash. Both would have broken a deploy from a Windows checkout. `terraform test` passes there.
 

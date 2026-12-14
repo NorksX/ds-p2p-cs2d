@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using LiteNetLib;
 using LiteNetLib.Utils;
 using UnityEngine;
@@ -37,6 +38,8 @@ public class OnlineLobby : MonoBehaviour
     private const float JoinReplyTimeout = 3f;
     private const int PunchCount = 6;
     private const float PunchSpacing = 0.15f;
+    private const float LogSpacing = 0.12f;   // the server takes 20 messages/s from one address
+    private const int LogPacketBytes = 1000;  // below one MTU
 
     private NetworkManager nm;
     private RelayLayer relay;
@@ -70,6 +73,7 @@ public class OnlineLobby : MonoBehaviour
     private byte natType = OnlineProtocol.NatUnknown;
     private string publicEndpoint = "";
     private float serverRttMs = -1f;
+    private float lastWelcome = -100f;
 
     // JOIN sent, JOINING/NOLOBBY not back yet.
     private string joiningLobbyId;
@@ -81,6 +85,10 @@ public class OnlineLobby : MonoBehaviour
     private float lobbiesReceivedAt = -100f;
 
     public bool IsActive => server != null;
+
+    /// <summary>The server answered one of our last HELLOs.</summary>
+    public bool IsConnected => server != null && Time.time - lastWelcome < 3 * HelloInterval;
+
     public byte NatType => natType;
     public string PublicEndpoint => publicEndpoint;
     public IEnumerable<DiscoveredHost> Hosts =>
@@ -241,6 +249,7 @@ public class OnlineLobby : MonoBehaviour
         natType = OnlineProtocol.NatUnknown;
         publicEndpoint = "";
         serverRttMs = -1f;
+        lastWelcome = -100f;
         lobbies.Clear();
         lobbiesReceivedAt = -100f;
         joiningLobbyId = null;
@@ -461,6 +470,7 @@ public class OnlineLobby : MonoBehaviour
                 string ip = reader.GetString();
                 welcomePort = reader.GetInt();
                 publicEndpoint = $"{ip}:{welcomePort}";
+                lastWelcome = Time.time;
                 if (reader.TryGetLong(out long stamp) && stamp != 0)
                     NoteServerRtt(stamp);
                 Classify();
@@ -695,6 +705,38 @@ public class OnlineLobby : MonoBehaviour
         Begin(OnlineProtocol.Report);
         writer.Put($"player={Short(nm.LocalPlayerId)} {text}");
         Send(server);
+    }
+
+    /// <summary>
+    /// Puts the lines into the server's log, several per message: "log 3/85 line | line". UDP can
+    /// lose some, so all of it goes twice; every line has its own time, so doubles are easy to drop.
+    /// </summary>
+    /// <param name="progress">Share sent so far, 0 to 1; -1 if the server stopped answering.</param>
+    public IEnumerator SendLog(IEnumerable<string> lines, Action<float> progress)
+    {
+        var packets = new List<string>();
+        foreach (string line in lines)
+        {
+            string last = packets.Count > 0 ? packets[packets.Count - 1] : null;
+            if (last != null && Encoding.UTF8.GetByteCount(last) + Encoding.UTF8.GetByteCount(line) < LogPacketBytes)
+                packets[packets.Count - 1] = last + " | " + line;
+            else
+                packets.Add(line);
+        }
+
+        for (int i = 0; i < packets.Count * 2; i++)
+        {
+            if (!IsConnected)
+            {
+                progress(-1f);
+                yield break;
+            }
+
+            int n = i % packets.Count;
+            SendReport($"log {n + 1}/{packets.Count} {packets[n]}");
+            progress((i + 1f) / (packets.Count * 2));
+            yield return new WaitForSecondsRealtime(LogSpacing);
+        }
     }
 
     private void DrainPathChanges()

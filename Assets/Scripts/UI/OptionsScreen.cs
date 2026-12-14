@@ -13,6 +13,7 @@ public class OptionsScreen : UIScreen
     private readonly TextField playerName;
     private readonly TextField serverAddress;
     private readonly Toggle debugOverlay;
+    private readonly Button sendLogs;
     private readonly Action showVolumes;
 
     public OptionsScreen(UIRoot ui, VisualElement root) : base(ui, root)
@@ -39,6 +40,13 @@ public class OptionsScreen : UIScreen
             GameSettings.Apply();
         });
 
+        sendLogs = Q<Button>("send-logs-button");
+        sendLogs.clicked += () => GameSession.SendLogs((text, sending) =>
+        {
+            Q<Label>("send-logs-hint").text = text;
+            sendLogs.SetEnabled(!sending);
+        });
+
         OnClick("back-button", OnBack);
     }
 
@@ -47,6 +55,9 @@ public class OptionsScreen : UIScreen
         showVolumes();
         ShowDisplay();
         debugOverlay.SetValueWithoutNotify(GameSettings.DebugOverlay);
+
+        if (sendLogs.enabledSelf)
+            Q<Label>("send-logs-hint").text = "Player names, ping and join times, for the thesis.";
 
         bool inGame = GameSession.InGame;
         playerName.SetValueWithoutNotify(GameSession.PlayerName);
