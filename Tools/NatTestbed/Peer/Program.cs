@@ -51,6 +51,7 @@ public sealed class TestPeer : INetEventListener
     private readonly Stopwatch clock = Stopwatch.StartNew();
 
     private int welcomePort = -1, probedPort = -1;
+    private long cookie;
     private byte nat = OnlineProtocol.NatUnknown;
     private string publicEp = "";
     private bool joinSent;
@@ -94,7 +95,7 @@ public sealed class TestPeer : INetEventListener
             if (Now >= nextHello)
             {
                 nextHello = Now + 5;
-                Begin(OnlineProtocol.Hello); w.Put(name); w.Put(nat); Send(server);
+                SendHello();
                 if (nat == OnlineProtocol.NatUnknown) { Begin(OnlineProtocol.Probe); Send(probeServer); }
             }
 
@@ -122,7 +123,7 @@ public sealed class TestPeer : INetEventListener
                 foreach (string ep in roster.Keys)
                 {
                     if (ep == publicEp) continue;
-                    Begin("PING"); w.Put(name);
+                    BeginPeer("PING"); w.Put(name);
                     Send(Parse(ep));
                 }
             }
@@ -203,13 +204,17 @@ public sealed class TestPeer : INetEventListener
         {
             switch (tag)
             {
+                case OnlineProtocol.Cookie:
+                    cookie = reader.GetLong();
+                    SendHello();
+                    break;
                 case OnlineProtocol.Welcome:
                     string ip = reader.GetString(); welcomePort = reader.GetInt();
                     publicEp = $"{ip}:{welcomePort}";
                     Classify();
                     break;
                 case OnlineProtocol.Probed:
-                    reader.GetString(); probedPort = reader.GetInt();
+                    probedPort = reader.GetInt();
                     Classify();
                     break;
                 case OnlineProtocol.Lobbies:
@@ -256,7 +261,7 @@ public sealed class TestPeer : INetEventListener
 
         if (tag == "PING")
         {
-            Begin("PONG"); w.Put(name); Send(from);
+            BeginPeer("PONG"); w.Put(name); Send(from);
         }
         else if (tag == "PONG")
         {
@@ -271,7 +276,7 @@ public sealed class TestPeer : INetEventListener
         nat = welcomePort == probedPort ? OnlineProtocol.NatEndpointIndependent : OnlineProtocol.NatSymmetric;
         relay.ForceRelay = nat == OnlineProtocol.NatSymmetric;
         Log($"NAT classified: {NatName(nat)} (public {publicEp}, probe port {probedPort})");
-        Begin(OnlineProtocol.Hello); w.Put(name); w.Put(nat); Send(server);
+        SendHello();
     }
 
     // ---------------------------------------------------------------- connected
@@ -325,7 +330,9 @@ public sealed class TestPeer : INetEventListener
 
     // ---------------------------------------------------------------- helpers
 
-    private void Begin(string tag) { w.Reset(); w.Put(tag); }
+    private void Begin(string tag) { w.Reset(); w.Put(tag); w.Put(cookie); } // to the server
+    private void BeginPeer(string tag) { w.Reset(); w.Put(tag); }
+    private void SendHello() { Begin(OnlineProtocol.Hello); w.Put(name); w.Put(nat); Send(server); }
     private void Send(IPEndPoint to) => net.SendUnconnectedMessage(w, to);
 
     private static IPEndPoint Parse(string ep)

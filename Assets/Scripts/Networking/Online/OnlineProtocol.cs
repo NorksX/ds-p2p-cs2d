@@ -33,7 +33,9 @@ public static class OnlineProtocol
     /// the NAT allocates per destination ("symmetric") and direct punching cannot work.
     public const int ProbePortOffset = 1;
 
-    // client -> server
+    // client -> server. Every message carries the sender's cookie (long, 0 = none yet) after the tag.
+    // UDP senders can be forged, so the server acts only on the cookie it issued for that exact
+    // address; anything else is answered with COOKIE and otherwise ignored.
     public const string Hello = "HELLO";       // playerId, natType, stamp   (keepalive + registration; stamp is echoed for RTT)
     public const string Probe = "PROBE";       // (sent to the probe port)
     public const string Host = "HOST";         // lobbyId, name, players, maxPlayers, natType, hostName, hasPassword, secondsRunning, hostRttMs
@@ -44,8 +46,9 @@ public static class OnlineProtocol
     public const string Health = "HEALTH";     // (server self-probe from its own health endpoint; no registration)
 
     // server -> client
+    public const string Cookie = "COOKIE";     // cookie to put in every later message
     public const string Welcome = "WELCOME";   // yourIp, yourPort, stamp (from the HELLO, 0 if it had none)
-    public const string Probed = "PROBED";     // yourIp, yourPort (as seen on the probe port)
+    public const string Probed = "PROBED";     // yourPort (as seen on the probe port)
     public const string Lobbies = "LOBBIES";   // count, then {lobbyId, name, ip, port, players, max, natType, hostName, hasPassword, secondsRunning, hostRttMs} * count
     public const string Joining = "JOINING";   // lobbyId, hostIp, hostPort, hostNatType
     public const string NoLobby = "NOLOBBY";   // lobbyId

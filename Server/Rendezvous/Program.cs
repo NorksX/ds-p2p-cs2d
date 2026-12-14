@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using LiteNetLib.Utils;
@@ -104,17 +105,19 @@ namespace Rendezvous
         public const double RelayBurstBytes = 512 * 1024;
         private const int MaxLobbiesPerList = 20;
 
-        // LIST is the one request answered with more than it carries. Capping the reply below one
-        // MTU bounds that amplification and keeps it unfragmented (fragments die at many NATs).
+        // Below one MTU, so the reply is never fragmented (fragments die at many NATs).
         public const int MaxListReplyBytes = 1200;
 
         // Control messages per source IP. A legitimate client sends ~1/s (HELLO every 5 s, HOST
         // every 2 s, LIST every 1 s while browsing); 20/s with a burst of 40 leaves room for a
-        // household behind one NAT while capping how far a spoofed-source flood can be reflected.
+        // household behind one NAT.
         private const double ControlPerSecond = 20;
         private const double ControlBurst = 40;
         private readonly Dictionary<IPAddress, (double tokens, TimeSpan at)> controlBuckets = new Dictionary<IPAddress, (double, TimeSpan)>();
         public long ControlDropped;
+
+        // New on every start: clients holding an old cookie are simply sent the new one.
+        private readonly byte[] cookieSecret = RandomNumberGenerator.GetBytes(32);
         public long HostRejected;
 
         private readonly int port;
@@ -216,10 +219,12 @@ namespace Rendezvous
             if (reader.GetString() != OnlineProtocol.Probe)
                 return;
 
+            // No cookie check: behind a symmetric NAT this port sees another endpoint than the one
+            // the cookie was issued for. The size rule alone keeps this useless for reflection.
             var w = Reply(OnlineProtocol.Probed);
-            w.Put(sender.Address.ToString());
             w.Put(sender.Port);
-            probe.SendTo(w.Data, 0, w.Length, SocketFlags.None, sender);
+            if (w.Length <= length)
+                probe.SendTo(w.Data, 0, w.Length, SocketFlags.None, sender);
         }
 
         private void HandleControl(byte[] buffer, int length, IPEndPoint sender)
@@ -227,6 +232,28 @@ namespace Rendezvous
             var reader = new NetDataReader(buffer, 1, length);
             string tag = reader.GetString();
             Interlocked.Increment(ref ControlPackets);
+
+            // The server's own health endpoint, over loopback. It proves the UDP receive loop is
+            // alive without registering a fake client.
+            if (tag == OnlineProtocol.Health)
+            {
+                if (IPAddress.IsLoopback(sender.Address))
+                    Send(Reply(OnlineProtocol.Healthy), sender);
+                return;
+            }
+
+            // Before anything is stored, counted or sent elsewhere: does the sender really receive
+            // mail at this address? The answer is never bigger than the request, so a forged
+            // sender gains nothing from bouncing it off us.
+            long cookie = CookieFor(sender);
+            if (reader.GetLong() != cookie)
+            {
+                var w = Reply(OnlineProtocol.Cookie);
+                w.Put(cookie);
+                if (w.Length <= length)
+                    Send(w, sender);
+                return;
+            }
 
             lock (gate)
             {
@@ -367,15 +394,6 @@ namespace Rendezvous
                         break;
                     }
 
-                    case OnlineProtocol.Health:
-                    {
-                        // Only the server's own health endpoint asks this, over loopback. It proves
-                        // the UDP receive loop is alive without registering a fake client.
-                        if (IPAddress.IsLoopback(sender.Address))
-                            Send(Reply(OnlineProtocol.Healthy), sender);
-                        break;
-                    }
-
                     case OnlineProtocol.Report:
                     {
                         Touch(sender);
@@ -448,6 +466,17 @@ namespace Rendezvous
         }
 
         // ---------------------------------------------------------------- helpers
+
+        /// <summary>
+        /// Return-routability check (as QUIC Retry and the DTLS cookie do): a keyed hash of the
+        /// sender's ip:port. Only we can compute it and only the real owner of the address receives
+        /// it, so nothing has to be remembered per sender.
+        /// </summary>
+        private long CookieFor(IPEndPoint sender)
+        {
+            byte[] mac = HMACSHA256.HashData(cookieSecret, BitConverter.GetBytes(Key(sender)));
+            return BitConverter.ToInt64(mac, 0);
+        }
 
         // Caller holds the lock.
         private bool TakeControlToken(IPAddress ip)

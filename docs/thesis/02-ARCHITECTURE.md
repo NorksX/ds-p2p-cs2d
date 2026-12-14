@@ -48,7 +48,8 @@ a `NetDataWriter` body whose first field is a string tag.
 |---|---|---|---|
 | `HELLO` | client → server, every 5 s | playerId, natType, timestamp | Registration + keepalive (CGNAT mappings can expire after 10–35 s idle) |
 | `WELCOME` | server → client | your ip, your port, the HELLO's timestamp | "This is how I see you" (STUN-like); the echoed timestamp gives the client its RTT to the server |
-| `PROBE` → `PROBED` | client ↔ server **port 7001** | your ip, your port | NAT classification (§2.5) |
+| `COOKIE` | server → client | cookie | Sent instead of acting on a message that has no valid cookie yet. Every client message carries the cookie after its tag (§2.10) |
+| `PROBE` → `PROBED` | client ↔ server **port 7001** | your port | NAT classification (§2.5) |
 | `HOST` | host → server, every 2 s | lobbyId, name, players, max, natType, host name, has password, seconds running, host RTT | Advertise a lobby (soft state, expires after 10 s) |
 | `UNHOST` | host → server | lobbyId | Withdraw |
 | `LIST` → `LOBBIES` | client ↔ server | lobby list: the `HOST` fields + host public endpoint | Server browser. The password itself never reaches the server, only the flag. Ping is estimated as client↔server RTT + host↔server RTT |
@@ -164,12 +165,13 @@ the mesh, the paths already exist.
   - LIST replies are capped at 20 lobbies and 1200 bytes;
   - **a live lobby belongs to the endpoint that opened it.** `HOST` or `UNHOST` for that lobby id from any other endpoint is ignored (`HostRejected`). Otherwise anyone who read the id from `LIST` could take the lobby over and have joiners punch towards them. Host migration is unaffected: a migrated host advertises a new lobby under its own id.
 
-  Remaining weakness: the source address is trusted without a handshake.
-  - A spoofed `LIST` (about 10 bytes) is answered with up to about 1 KB, aimed at the spoofed address (about 100× amplification, capped by the per-IP limit).
-  - A spoofed `HELLO` registers a victim, so the relay will forward to it.
-  - A spoofed `JOIN` makes a host send its 6 punch packets to a victim.
-
-  The fix is a return-routability check (§2.11), still to be decided.
+- **Return-routability check (cookie).** UDP senders can be forged. Without a check, a forged `LIST` would send up to 1.2 KB to a victim (about 100× amplification), a forged `HELLO` would register the victim as a relay target, and a forged `JOIN` would make a host punch at it.
+  - The server acts on a control message only if it carries the cookie issued for that exact ip:port. Otherwise it answers with a `COOKIE` message, or not at all if that would be bigger than the request, and does nothing else.
+  - The cookie is an HMAC-SHA256 of the sender's ip:port under a secret made at start-up, cut to 8 bytes. Only the real owner of the address receives it, and the server stores nothing per sender. This is the idea behind QUIC's Retry, the DTLS cookie and the challenge in Valve's server queries (A2S_INFO, December 2020).
+  - The check comes before the rate limit, so forged packets can neither fill the server's tables nor use up a real player's allowance.
+  - It costs one extra round trip at first contact. After a server restart or a changed public port, the next `HELLO` fetches a new cookie.
+  - `PROBE` has no cookie check, because behind a symmetric NAT port 7001 sees another endpoint than the one the cookie belongs to. `PROBED` is simply never bigger than the request.
+  - Relay frames are not covered: someone who forges a registered player's address can still have a frame forwarded to another registered player, at no gain (1:1) and within the rate limit.
 - **Monotonic time.** Every timeout and rate limit uses `Stopwatch`, never the wall clock. A clock step (NTP, VM resync) would otherwise make every player look idle at once, and the relay would answer `NORELAY` to registered peers. This was found in the NAT testbed when the Docker VM clock jumped 16 minutes mid-run.
 - **Status page** on `127.0.0.1:8080`, reached only through an SSM port-forwarding session.
 - **Metrics:** the server can emit CloudWatch EMF lines over UDP to a local CloudWatch agent (`RDV_EMF_*`), with no SDK and no credentials in the process. This is not enabled in the current stack (03 §3.6).
@@ -179,10 +181,7 @@ the mesh, the paths already exist.
 - **Same-LAN players via the online lobby** use hairpinning or, failing that, the relay. LAN discovery still finds them directly.
 - **No IPv6 path** yet. It would be a cheap first rung for dual-stack players.
 - **Single server.** Scaling out would need lobby-sharded relays, because both peers of a pair must use the same relay.
-- **Return-routability check** to stop trusting spoofed source addresses. Options under discussion:
-  - a stateless cookie in `WELCOME` that later messages must echo (as QUIC Retry and DTLS do);
-  - replies never bigger than requests (QUIC's anti-amplification rule);
-  - control messages over a real LiteNetLib connection to the server.
+- **Lobby spam.** One player can open any number of lobbies, and `LIST` shows only 20. Accepted: it is a nuisance, and a limit per address would also hit players who share one.
 - **Encryption.** Everything is sent in readable form today: game state, server messages and the lobby password.
   - Other games and libraries: Valve's GameNetworkingSockets encrypts every packet (AES-GCM-256, keys agreed with Curve25519; [README](https://github.com/ValveSoftware/GameNetworkingSockets/blob/master/README.md)). Unity's Relay offers DTLS, with the key supplied by the service that sets up the connection ([docs](https://docs.unity.com/en-us/relay/dtls-encryption)).
   - Encrypting the packets is the easy part: they all pass through `RelayLayer`, and the relay only needs the 7-byte header in readable form.

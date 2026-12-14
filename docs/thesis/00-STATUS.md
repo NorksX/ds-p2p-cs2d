@@ -22,7 +22,7 @@ The work is on branch `testing`. It now compiles and runs on the Windows PC. The
 - **Region:** eu-central-1 (Frankfurt), the closest large region for players in Eastern Europe.
 
 ## Done and verified
-- **Server (.NET 8):** 28 xUnit tests pass (protocol over loopback UDP, lobby ownership, plus `RelayLayer` path selection).
+- **Server (.NET 8):** 30 xUnit tests pass (protocol over loopback UDP, lobby ownership, plus `RelayLayer` path selection).
 - **NAT testbed:** all 6 scenarios pass (36/36 peer pairs), with the expected Direct/Relayed paths. Last rerun 2026-12-13, after the lobby messages gained fields. Two server fixes came out of earlier runs:
   - lobby ownership: only the endpoint that opened a lobby may update or close it;
   - timeouts on a monotonic clock: a Docker VM clock jump had caused spurious `NORELAY` replies.
@@ -63,7 +63,6 @@ The work is on branch `testing`. It now compiles and runs on the Windows PC. The
 3. Optional improvements (02 §2.11):
    - upgrading a relayed path back to direct;
    - IPv6 path;
-   - HMAC registration cookie;
    - encryption, with a key per lobby handed out by the server;
    - lobby-sharded relays.
 

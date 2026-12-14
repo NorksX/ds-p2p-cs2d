@@ -16,7 +16,7 @@ Everything is built and committed. Read `docs/thesis/00-STATUS.md` first: it has
 the decision log and the repository map.
 
 - **Verified by running:**
-  - the server (28 xUnit tests);
+  - the server (30 xUnit tests; on a PC without the .NET 8 runtime set `DOTNET_ROLL_FORWARD=Major`);
   - the NAT testbed in Docker (6 scenarios, 36/36 player pairs, 14 direct / 22 relayed);
   - Terraform (offline tests, plus a boot test of the real user data);
   - **one live AWS deployment** (health check, HELLO/PROBE over the internet, relay, logs), destroyed afterwards.
@@ -87,12 +87,7 @@ NETWORKING-WALKTHROUGH.md           original networking call order + demo/run in
 - **Terraform:** use terraform-aws-modules instead of raw resources wherever a module fits. No Lightsail. Everything explicitly provisioned in IaC. Region `eu-central-1`.
 - Cost is not a constraint: the stack only lives for a few hours. Best practices are fine.
 - **No IP allowlist on the NLB.** The point is that anyone can join.
-- **Open decision, do NOT implement until the user decides:** protection against spoofed UDP source addresses. Today:
-  - `LIST` is a ~100× amplifier;
-  - a spoofed HELLO registers a victim;
-  - a spoofed JOIN makes a host punch at a victim.
-
-  Options: A = stateless cookie in WELCOME, echoed later (QUIC Retry/DTLS style; recommended); B = no reply bigger than its request; C = control messages over a LiteNetLib connection; D = accept and document.
+- **Forged UDP senders (decided 2026-12-14): stateless cookie.** The server acts on a control message only if it echoes the cookie issued for that ip:port (`docs/thesis/02-ARCHITECTURE.md` §2.10). No limit on lobbies per player: the user decided to leave that.
 - Lobby takeover is already fixed (a lobby belongs to the endpoint that opened it).
 - Thesis docs are in English. The final thesis text is in Macedonian.
 - **Git:**

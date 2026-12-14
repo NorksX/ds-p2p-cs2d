@@ -66,6 +66,7 @@ public class OnlineLobby : MonoBehaviour
 
     private int welcomePort = -1;
     private int probedPort = -1;
+    private long cookie; // issued by the server for our public endpoint; 0 until it has
     private byte natType = OnlineProtocol.NatUnknown;
     private string publicEndpoint = "";
     private float serverRttMs = -1f;
@@ -235,6 +236,7 @@ public class OnlineLobby : MonoBehaviour
 
         advertising = false;
         server = probeServer = null;
+        cookie = 0;
         welcomePort = probedPort = -1;
         natType = OnlineProtocol.NatUnknown;
         publicEndpoint = "";
@@ -349,6 +351,7 @@ public class OnlineLobby : MonoBehaviour
         {
             // New socket => new NAT mapping => everything learned so far is stale.
             boundPort = nm.LocalPort;
+            cookie = 0;
             welcomePort = probedPort = -1;
             natType = OnlineProtocol.NatUnknown;
             relay.ForceRelay = false;
@@ -443,6 +446,16 @@ public class OnlineLobby : MonoBehaviour
 
         switch (tag)
         {
+            // First contact, a restarted server, or our public endpoint changed.
+            case OnlineProtocol.Cookie:
+            {
+                long issued = reader.GetLong();
+                if (issued != cookie)
+                    nextHello = 0f; // register with it at once
+                cookie = issued;
+                break;
+            }
+
             case OnlineProtocol.Welcome:
             {
                 string ip = reader.GetString();
@@ -455,7 +468,6 @@ public class OnlineLobby : MonoBehaviour
             }
 
             case OnlineProtocol.Probed:
-                reader.GetString();
                 probedPort = reader.GetInt();
                 Classify();
                 break;
@@ -653,7 +665,8 @@ public class OnlineLobby : MonoBehaviour
         // arriving before or after ours.
         for (int i = 0; i < PunchCount; i++)
         {
-            Begin(OnlineProtocol.PunchPacket);
+            writer.Reset(); // not Begin: the cookie is between us and the server
+            writer.Put(OnlineProtocol.PunchPacket);
             Send(target);
             yield return new WaitForSeconds(PunchSpacing);
         }
@@ -693,10 +706,12 @@ public class OnlineLobby : MonoBehaviour
         }
     }
 
+    // A message for the server. Peers never get the cookie.
     private void Begin(string tag)
     {
         writer.Reset();
         writer.Put(tag);
+        writer.Put(cookie);
     }
 
     private void Send(IPEndPoint to) => nm.SendUnconnected(writer, to);

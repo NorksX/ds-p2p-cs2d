@@ -20,12 +20,24 @@ namespace Rendezvous.Tests
         public IPEndPoint EndPoint => (IPEndPoint)udp.Client.LocalEndPoint;
         public int Port => EndPoint.Port;
 
-        /// <summary>Send an unconnected control message: [0x08][tag][fields...].</summary>
+        /// <summary>The cookie put into every message; 0 until <see cref="GetCookie"/> fetched the real one.</summary>
+        public long Cookie;
+
+        /// <summary>First contact, as the game does it: a HELLO without a cookie is answered with one.</summary>
+        public TestClient GetCookie()
+        {
+            Send(OnlineProtocol.Hello, w => { w.Put(""); w.Put(OnlineProtocol.NatUnknown); });
+            Cookie = Expect(OnlineProtocol.Cookie).GetLong();
+            return this;
+        }
+
+        /// <summary>Send an unconnected control message: [0x08][tag][cookie][fields...].</summary>
         public void Send(string tag, Action<NetDataWriter> body = null, int? toPort = null)
         {
             var w = new NetDataWriter();
             w.Put(OnlineProtocol.UnconnectedProperty);
             w.Put(tag);
+            w.Put(Cookie);
             body?.Invoke(w);
             udp.Send(w.Data, w.Length, toPort == null ? server : new IPEndPoint(IPAddress.Loopback, toPort.Value));
         }
@@ -57,6 +69,7 @@ namespace Rendezvous.Tests
 
         public void Hello(string playerId, byte nat = OnlineProtocol.NatEndpointIndependent)
         {
+            GetCookie();
             Send(OnlineProtocol.Hello, w => { w.Put(playerId); w.Put(nat); });
             Expect(OnlineProtocol.Welcome);
         }

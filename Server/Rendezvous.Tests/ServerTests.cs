@@ -23,7 +23,7 @@ namespace Rendezvous.Tests
         [Fact]
         public void Hello_is_answered_with_the_observed_public_endpoint()
         {
-            using var c = new TestClient(port);
+            using var c = new TestClient(port).GetCookie();
             c.Send(OnlineProtocol.Hello, w => { w.Put("alice"); w.Put(OnlineProtocol.NatUnknown); });
 
             var r = c.Expect(OnlineProtocol.Welcome);
@@ -35,7 +35,7 @@ namespace Rendezvous.Tests
         [Fact]
         public void Hello_stamp_is_echoed_in_welcome_for_rtt()
         {
-            using var c = new TestClient(port);
+            using var c = new TestClient(port).GetCookie();
             c.Send(OnlineProtocol.Hello, w => { w.Put("alice"); w.Put(OnlineProtocol.NatUnknown); w.Put(123456789L); });
 
             var r = c.Expect(OnlineProtocol.Welcome);
@@ -46,6 +46,41 @@ namespace Rendezvous.Tests
         }
 
         [Fact]
+        public void Without_the_cookie_nothing_happens_and_the_answer_is_no_bigger_than_the_request()
+        {
+            using var host = new TestClient(port);
+            using var forger = new TestClient(port) { Cookie = 12345 };
+            host.Hello("host");
+            host.Send(OnlineProtocol.Host, w => { w.Put("lobby-1"); w.Put("g"); w.Put(1); w.Put(4); w.Put((byte)1); });
+            Thread.Sleep(100);
+
+            forger.Send(OnlineProtocol.List);
+            Assert.Null(forger.ReceiveRaw(500)); // smaller than a COOKIE message, so not answered at all
+
+            forger.Send(OnlineProtocol.Hello, w => { w.Put("victim"); w.Put(OnlineProtocol.NatUnknown); });
+            byte[] answer = forger.ReceiveRaw();
+            Assert.Equal(OnlineProtocol.Cookie, new LiteNetLib.Utils.NetDataReader(answer, 1, answer.Length).GetString());
+            Assert.Single(server.Clients);        // only the host: the forged HELLO registered nobody
+
+            forger.Send(OnlineProtocol.Join, w => w.Put("lobby-1"));
+            Assert.Null(host.Expect(OnlineProtocol.Punch, 500)); // and no host is made to punch at a victim
+        }
+
+        [Fact]
+        public void A_cookie_works_only_from_the_address_it_was_issued_to()
+        {
+            using var a = new TestClient(port).GetCookie();
+            using var b = new TestClient(port) { Cookie = a.Cookie };
+
+            b.Send(OnlineProtocol.Hello, w => { w.Put("b"); w.Put(OnlineProtocol.NatUnknown); });
+
+            var r = b.Expect(OnlineProtocol.Cookie);
+            Assert.NotNull(r);
+            Assert.NotEqual(a.Cookie, r.GetLong());
+            Assert.Empty(server.Clients);
+        }
+
+        [Fact]
         public void Probe_port_reports_the_mapping_seen_on_the_second_port()
         {
             using var c = new TestClient(port);
@@ -53,7 +88,6 @@ namespace Rendezvous.Tests
 
             var r = c.Expect(OnlineProtocol.Probed);
             Assert.NotNull(r);
-            r.GetString();
             // Same socket, no NAT in between: same port on both server ports = "cone" classification.
             Assert.Equal(c.Port, r.GetInt());
         }
@@ -62,7 +96,7 @@ namespace Rendezvous.Tests
         public void Advertised_lobby_is_listed_with_the_hosts_public_endpoint()
         {
             using var host = new TestClient(port);
-            using var browser = new TestClient(port);
+            using var browser = new TestClient(port).GetCookie();
             host.Hello("host");
             host.Send(OnlineProtocol.Host, w =>
             {
@@ -92,7 +126,7 @@ namespace Rendezvous.Tests
         [Fact]
         public void Lobby_without_the_optional_fields_is_listed_with_defaults()
         {
-            using var host = new TestClient(port);
+            using var host = new TestClient(port).GetCookie();
             host.Send(OnlineProtocol.Host, w => { w.Put("lobby-1"); w.Put("g"); w.Put(1); w.Put(4); w.Put((byte)1); });
             Thread.Sleep(100);
 
@@ -110,7 +144,7 @@ namespace Rendezvous.Tests
         [Fact]
         public void Names_are_clipped_to_the_protocol_limit()
         {
-            using var host = new TestClient(port);
+            using var host = new TestClient(port).GetCookie();
             string longName = new string('x', 200);
             host.Send(OnlineProtocol.Host, w =>
             {
@@ -131,7 +165,7 @@ namespace Rendezvous.Tests
         [Fact]
         public void Lobby_list_reply_stays_under_one_mtu()
         {
-            using var host = new TestClient(port);
+            using var host = new TestClient(port).GetCookie();
             string name = new string('n', OnlineProtocol.MaxNameLength);
             for (int i = 0; i < 20; i++)
             {
@@ -183,7 +217,7 @@ namespace Rendezvous.Tests
         [Fact]
         public void Joining_an_unknown_lobby_is_refused()
         {
-            using var c = new TestClient(port);
+            using var c = new TestClient(port).GetCookie();
             c.Send(OnlineProtocol.Join, w => w.Put("nope"));
             var r = c.Expect(OnlineProtocol.NoLobby);
             Assert.NotNull(r);
@@ -285,7 +319,7 @@ namespace Rendezvous.Tests
         [Fact]
         public void Control_floods_from_one_address_are_rate_limited()
         {
-            using var c = new TestClient(port);
+            using var c = new TestClient(port).GetCookie();
             for (int i = 0; i < 300; i++)
                 c.Send(OnlineProtocol.List);
 
