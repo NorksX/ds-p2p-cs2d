@@ -8,6 +8,10 @@
 #   AWS_REGION, RELEASES_BUCKET, RELEASE_PARAMETER, AUTOSCALING_GROUP
 # Needs: AWS credentials, and docker or a local .NET 8 SDK.
 set -euo pipefail
+
+# Git Bash on Windows rewrites values that start with "/" as Windows paths, for Windows programs
+# like aws.exe. A temporary secret key starts with "/" now and then: the signature is then wrong.
+export MSYS2_ENV_CONV_EXCL="AWS_SECRET_ACCESS_KEY;AWS_SESSION_TOKEN"
 cd "$(dirname "$0")/.."
 
 if [ -n "${RELEASES_BUCKET:-}" ]; then # CI: everything from the environment
