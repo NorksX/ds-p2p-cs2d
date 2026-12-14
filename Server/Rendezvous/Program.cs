@@ -216,7 +216,7 @@ namespace Rendezvous
             if ((buffer[0] & 0x1F) != OnlineProtocol.UnconnectedProperty)
                 return;
             var reader = new NetDataReader(buffer, 1, length);
-            if (reader.GetString() != OnlineProtocol.Probe)
+            if (reader.GetString() != OnlineProtocol.Probe || reader.GetString() != OnlineProtocol.GameKey)
                 return;
 
             // No cookie check: behind a symmetric NAT this port sees another endpoint than the one
@@ -241,6 +241,9 @@ namespace Rendezvous
                     Send(Reply(OnlineProtocol.Healthy), sender);
                 return;
             }
+
+            if (reader.GetString() != OnlineProtocol.GameKey)
+                return; // not our game: no answer, not even an error
 
             // Before anything is stored, counted or sent elsewhere: does the sender really receive
             // mail at this address? The answer is never bigger than the request, so a forged

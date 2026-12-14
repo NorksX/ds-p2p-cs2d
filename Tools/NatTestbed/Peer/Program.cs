@@ -330,7 +330,7 @@ public sealed class TestPeer : INetEventListener
 
     // ---------------------------------------------------------------- helpers
 
-    private void Begin(string tag) { w.Reset(); w.Put(tag); w.Put(cookie); } // to the server
+    private void Begin(string tag) { w.Reset(); w.Put(tag); w.Put(OnlineProtocol.GameKey); w.Put(cookie); } // to the server
     private void BeginPeer(string tag) { w.Reset(); w.Put(tag); }
     private void SendHello() { Begin(OnlineProtocol.Hello); w.Put(name); w.Put(nat); Send(server); }
     private void Send(IPEndPoint to) => net.SendUnconnectedMessage(w, to);

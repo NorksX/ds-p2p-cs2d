@@ -104,6 +104,7 @@ public class HostQualityMonitor
 
             writer.Reset();
             writer.Put(PingTag);
+            writer.Put(OnlineProtocol.GameKey);
             writer.Put(owner.LocalPlayerId);
             writer.Put(stamp);
 
@@ -118,6 +119,10 @@ public class HostQualityMonitor
         try
         {
             tag = reader.GetString();
+
+            // The answer names every player and is bigger than the question: not for strangers.
+            if (reader.GetString() != OnlineProtocol.GameKey)
+                return;
         }
         catch (Exception)
         {
@@ -139,6 +144,7 @@ public class HostQualityMonitor
 
             writer.Reset();
             writer.Put(PongTag);
+            writer.Put(OnlineProtocol.GameKey);
             writer.Put(owner.LocalPlayerId);
             writer.Put(stamp);
 

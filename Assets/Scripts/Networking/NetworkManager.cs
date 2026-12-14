@@ -476,6 +476,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     public const string RefusedWrongPassword = "Wrong password";
     public const string RefusedFull = "Lobby is full";
     public const string RefusedIdTaken = "Already in this lobby";
+    public const string RefusedVersion = "Different game version";
     public const string Unreachable = "Could not reach host";
 
     private float lastHeartbeatSendTime = 0f;
@@ -670,7 +671,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             if (peers.ContainsKey(entry.playerId)) continue;
 
             Debug.Log($"[HostMigration] Connecting to peer {entry.ipAddress}:{entry.listenPort}");
-            netManager.Connect(entry.ipAddress, entry.listenPort, "");
+            netManager.Connect(entry.ipAddress, entry.listenPort, OnlineProtocol.GameKey);
         }
     }
 
@@ -1182,7 +1183,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         NetPeer peer = null;
         try
         {
-            peer = netManager.Connect(hostAddress, hostPort, "");
+            peer = netManager.Connect(hostAddress, hostPort, OnlineProtocol.GameKey);
         }
         catch (Exception e)
         {
@@ -1506,7 +1507,15 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
     public void OnConnectionRequest(ConnectionRequest request)
     {
-        // 1. Host accepts everyone
+        if (!request.Data.TryGetString(out string key) || key != OnlineProtocol.GameKey)
+        {
+            NetDataWriter why = new NetDataWriter();
+            why.Put(RefusedVersion); // so a friend with an old build knows what to do
+            request.RejectForce(why);
+            return;
+        }
+
+        // 1. Host accepts everyone who has the game; the password comes with the join request
         if (isHost)
         {
             request.Accept();

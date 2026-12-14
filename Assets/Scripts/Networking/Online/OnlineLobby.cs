@@ -711,6 +711,7 @@ public class OnlineLobby : MonoBehaviour
     {
         writer.Reset();
         writer.Put(tag);
+        writer.Put(OnlineProtocol.GameKey);
         writer.Put(cookie);
     }
 

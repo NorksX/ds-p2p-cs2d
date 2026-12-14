@@ -55,7 +55,7 @@ namespace Rendezvous.Tests
             Thread.Sleep(100);
 
             forger.Send(OnlineProtocol.List);
-            Assert.Null(forger.ReceiveRaw(500)); // smaller than a COOKIE message, so not answered at all
+            Assert.InRange(forger.ReceiveRaw().Length, 1, 33); // a LIST is 33 bytes; the lobby list is bigger
 
             forger.Send(OnlineProtocol.Hello, w => { w.Put("victim"); w.Put(OnlineProtocol.NatUnknown); });
             byte[] answer = forger.ReceiveRaw();
@@ -64,6 +64,19 @@ namespace Rendezvous.Tests
 
             forger.Send(OnlineProtocol.Join, w => w.Put("lobby-1"));
             Assert.Null(host.Expect(OnlineProtocol.Punch, 500)); // and no host is made to punch at a victim
+        }
+
+        [Fact]
+        public void Without_the_game_key_the_server_stays_silent()
+        {
+            using var c = new TestClient(port) { Key = "something else" };
+
+            c.Send(OnlineProtocol.Hello, w => { w.Put("scanner"); w.Put(OnlineProtocol.NatUnknown); w.Put(1L); });
+            c.Send(OnlineProtocol.List);
+            c.Send(OnlineProtocol.Probe, toPort: port + OnlineProtocol.ProbePortOffset);
+
+            Assert.Null(c.ReceiveRaw(500));
+            Assert.Empty(server.Clients);
         }
 
         [Fact]

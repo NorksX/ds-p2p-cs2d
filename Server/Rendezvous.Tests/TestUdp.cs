@@ -22,6 +22,7 @@ namespace Rendezvous.Tests
 
         /// <summary>The cookie put into every message; 0 until <see cref="GetCookie"/> fetched the real one.</summary>
         public long Cookie;
+        public string Key = OnlineProtocol.GameKey;
 
         /// <summary>First contact, as the game does it: a HELLO without a cookie is answered with one.</summary>
         public TestClient GetCookie()
@@ -31,12 +32,13 @@ namespace Rendezvous.Tests
             return this;
         }
 
-        /// <summary>Send an unconnected control message: [0x08][tag][cookie][fields...].</summary>
+        /// <summary>Send an unconnected control message: [0x08][tag][key][cookie][fields...].</summary>
         public void Send(string tag, Action<NetDataWriter> body = null, int? toPort = null)
         {
             var w = new NetDataWriter();
             w.Put(OnlineProtocol.UnconnectedProperty);
             w.Put(tag);
+            w.Put(Key);
             w.Put(Cookie);
             body?.Invoke(w);
             udp.Send(w.Data, w.Length, toPort == null ? server : new IPEndPoint(IPAddress.Loopback, toPort.Value));

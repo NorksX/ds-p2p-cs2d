@@ -48,7 +48,7 @@ a `NetDataWriter` body whose first field is a string tag.
 |---|---|---|---|
 | `HELLO` | client → server, every 5 s | playerId, natType, timestamp | Registration + keepalive (CGNAT mappings can expire after 10–35 s idle) |
 | `WELCOME` | server → client | your ip, your port, the HELLO's timestamp | "This is how I see you" (STUN-like); the echoed timestamp gives the client its RTT to the server |
-| `COOKIE` | server → client | cookie | Sent instead of acting on a message that has no valid cookie yet. Every client message carries the cookie after its tag (§2.10) |
+| `COOKIE` | server → client | cookie | Sent instead of acting on a message that has no valid cookie yet. After its tag, every client message carries the game key and the cookie (§2.10) |
 | `PROBE` → `PROBED` | client ↔ server **port 7001** | your port | NAT classification (§2.5) |
 | `HOST` | host → server, every 2 s | lobbyId, name, players, max, natType, host name, has password, seconds running, host RTT | Advertise a lobby (soft state, expires after 10 s) |
 | `UNHOST` | host → server | lobbyId | Withdraw |
@@ -172,6 +172,10 @@ the mesh, the paths already exist.
   - It costs one extra round trip at first contact. After a server restart or a changed public port, the next `HELLO` fetches a new cookie.
   - `PROBE` has no cookie check, because behind a symmetric NAT port 7001 sees another endpoint than the one the cookie belongs to. `PROBED` is simply never bigger than the request.
   - Relay frames are not covered: someone who forges a registered player's address can still have a frame forwarded to another registered player, at no gain (1:1) and within the rate limit.
+- **Game key.** `OnlineProtocol.GameKey` is the same constant in every copy of the game and in the server.
+  - The server ignores control messages and probes without it and does not answer at all, so somebody scanning for open ports learns nothing.
+  - Players need it to connect to each other and to get an answer to an RTT probe (that answer names every player). A copy with another key is refused with "Different game version".
+  - It is a safety net and not a secret: it is readable in the game files and in the repository. The cookie, the password and the rules below do not depend on it.
 - **Who may say what (in the game, not the server).** Anyone can open a connection to a host: `LIST` gives its address and `JOIN` makes it punch. Until 2026-12-14 the host handled messages before the password check, so a stranger could move players, remove them or claim the host role; this was reproduced with a small test program against a password-protected lobby. Now every message between players passes `NetworkManager.MaySend`:
   - a connection that has not joined may only ask to join, which checks the password;
   - players send input, candidacies and host claims only for themselves, and nobody joins under an id that is in use;

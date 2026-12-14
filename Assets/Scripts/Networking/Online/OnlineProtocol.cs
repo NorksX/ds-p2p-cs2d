@@ -23,6 +23,11 @@ public static class OnlineProtocol
     /// PacketProperty, so a stray frame can never be mistaken for a game packet.
     public const byte RelayMagic = 0xFE;
 
+    /// The same in every copy of the game and in the server; whoever does not know it is ignored.
+    /// A safety net against people who scan for open ports, not a secret: it can be read out of the
+    /// game. Change it to lock out old builds (server and game must then be updated together).
+    public const string GameKey = "ca602652289157dd";
+
     /// Magic + IPv4 address (4) + port (2, big-endian).
     public const int RelayHeaderSize = 7;
 
@@ -33,7 +38,8 @@ public static class OnlineProtocol
     /// the NAT allocates per destination ("symmetric") and direct punching cannot work.
     public const int ProbePortOffset = 1;
 
-    // client -> server. Every message carries the sender's cookie (long, 0 = none yet) after the tag.
+    // client -> server. After the tag every message carries the GameKey and the sender's cookie
+    // (long, 0 = none yet).
     // UDP senders can be forged, so the server acts only on the cookie it issued for that exact
     // address; anything else is answered with COOKIE and otherwise ignored.
     public const string Hello = "HELLO";       // playerId, natType, stamp   (keepalive + registration; stamp is echoed for RTT)
