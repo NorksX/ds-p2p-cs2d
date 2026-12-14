@@ -183,3 +183,9 @@ the mesh, the paths already exist.
   - a stateless cookie in `WELCOME` that later messages must echo (as QUIC Retry and DTLS do);
   - replies never bigger than requests (QUIC's anti-amplification rule);
   - control messages over a real LiteNetLib connection to the server.
+- **Encryption.** Everything is sent in readable form today: game state, server messages and the lobby password.
+  - Other games and libraries: Valve's GameNetworkingSockets encrypts every packet (AES-GCM-256, keys agreed with Curve25519; [README](https://github.com/ValveSoftware/GameNetworkingSockets/blob/master/README.md)). Unity's Relay offers DTLS, with the key supplied by the service that sets up the connection ([docs](https://docs.unity.com/en-us/relay/dtls-encryption)).
+  - Encrypting the packets is the easy part: they all pass through `RelayLayer`, and the relay only needs the 7-byte header in readable form.
+  - Sharing the keys is the hard part: two strangers need a key nobody else can see, it must survive host migration and late joiners, and LAN games have no server to help.
+  - Likely design: the rendezvous server creates a random key per lobby and gives it to each player who joins, over a protected connection to the server.
+  - It would not stop a cheating player, whose own copy of the game holds the keys.

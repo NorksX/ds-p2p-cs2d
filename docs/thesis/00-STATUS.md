@@ -64,6 +64,7 @@ The work is on branch `testing`. It now compiles and runs on the Windows PC. The
    - upgrading a relayed path back to direct;
    - IPv6 path;
    - HMAC registration cookie;
+   - encryption, with a key per lobby handed out by the server;
    - lobby-sharded relays.
 
 ## Repository map (new or changed)
