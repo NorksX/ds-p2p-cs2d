@@ -13,8 +13,8 @@ public class GameSounds : MonoBehaviour
 
     [Range(0f, 1f)] [SerializeField] private float shotVolume = 0.35f;
     [Range(0f, 1f)] [SerializeField] private float stepVolume = 0.25f;
-    [Range(0f, 1f)] [SerializeField] private float menuMusicVolume = 0.9f;
-    [Range(0f, 1f)] [SerializeField] private float gameMusicVolume = 0.25f; // a much louder track
+    [Range(0f, 1f)] [SerializeField] private float menuMusicVolume = 0.14f;
+    [Range(0f, 1f)] [SerializeField] private float gameMusicVolume = 0.25f;
 
     private const float HearingRange = 22f; // just past the edge of the screen
     private const float FadeSpeed = 1f;     // full volume per second

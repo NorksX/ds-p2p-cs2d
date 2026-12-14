@@ -770,7 +770,7 @@ MonoBehaviour:
   gameMusic: {fileID: 8300000, guid: 55453c0b8c950c54ca6feebe918b01ea, type: 3}
   shotVolume: 0.35
   stepVolume: 0.25
-  menuMusicVolume: 0.9
+  menuMusicVolume: 0.14
   gameMusicVolume: 0.25
 --- !u!4 &1071336208
 Transform:
