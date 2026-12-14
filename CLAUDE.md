@@ -69,7 +69,7 @@ NETWORKING-WALKTHROUGH.md           original networking call order + demo/run in
 
 ## AWS (rules: follow them)
 - Account: the user's personal account, through **`aws-vault` profile `personal`**. **Ask the user before any apply or deploy.**
-- **Whatever is brought up must be destroyed in the same session.** Confirm that it is gone (state empty; no NLB, instance or VPC left).
+- **The stack may stay up for several days** (user's decision, 2026-12-14; about $1.65/day). The user says when to destroy it: do not destroy it unasked, and remind them while it is up. After a destroy, confirm that it is gone (state empty; no NLB, instance or VPC left). A new stack gets a new address.
 - `terraform apply` and `terraform destroy` need **`aws-vault exec personal --no-session -- ...`**, because IAM rejects aws-vault's MFA-less session token. Other AWS CLI calls work with plain `aws-vault exec personal -- ...`.
 - **Terraform state is local** (`infra/terraform.tfstate`). Destroy from the same machine that applied.
 - aws-vault exports `AWS_REGION=us-east-1`. The deploy script ignores it and uses the stack's region (`eu-central-1`).
@@ -85,7 +85,7 @@ NETWORKING-WALKTHROUGH.md           original networking call order + demo/run in
 ## User preferences and decisions
 - **Keep it simple.** "The simpler it can be while functional, the better." No over-engineering.
 - **Terraform:** use terraform-aws-modules instead of raw resources wherever a module fits. No Lightsail. Everything explicitly provisioned in IaC. Region `eu-central-1`.
-- Cost is not a constraint: the stack only lives for a few hours. Best practices are fine.
+- Cost is not a constraint: the stack only lives for a few days at most. Best practices are fine.
 - **No IP allowlist on the NLB.** The point is that anyone can join.
 - **Forged UDP senders (decided 2026-12-14): stateless cookie.** The server acts on a control message only if it echoes the cookie issued for that ip:port (`docs/thesis/02-ARCHITECTURE.md` §2.10). No limit on lobbies per player: the user decided to leave that.
 - **Encryption: future work only** (2026-12-14). Instead there is a baked-in `OnlineProtocol.GameKey` (server and game must be built from the same commit) and `NetworkManager.MaySend`, which makes a host ignore anyone who has not joined.
