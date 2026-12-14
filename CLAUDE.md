@@ -21,7 +21,8 @@ the decision log and the repository map.
   - Terraform (offline tests, plus a boot test of the real user data);
   - **one live AWS deployment** (health check, HELLO/PROBE over the internet, relay, logs), destroyed afterwards.
   - **the game in Unity on Windows (2026-12-13)**: up to 5 copies on one PC, LAN and a local lobby server, joins, passwords, scores and host migration.
-- **NOT verified:** the game over the real internet, and migration online. See `docs/thesis/00-STATUS.md`.
+- **The game over the real internet (2026-12-15)**: 4 players on 4 networks, all relayed, and migration after the host left.
+- **NOT verified:** a direct connection over the internet, and a killed host online. See `docs/thesis/00-STATUS.md`.
 
 ## What this session (Windows PC) is for
 Work in this order. Report results to the user before moving on.

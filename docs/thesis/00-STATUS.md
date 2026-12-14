@@ -51,16 +51,22 @@ The work is on branch `testing`. It now compiles and runs on the Windows PC. The
     (round 1 by RTT, later rounds by lowest id, and a wait for survivors still connecting) 5 of 5 runs finished, in 1 or 2 rounds.
 - **`metrics.log`:** the game writes NAT type, join time, RTT per player and path, and migration time to a local file.
   **Options → Send logs** puts that file into the server's log (05 §5.5).
+- **The game over the real internet (2026-12-15):** up to 4 players on 4 networks (one cone, three symmetric), all relayed.
+  - 20 join attempts: 15 accepted, 5 refused for a wrong password, none failed because of the network;
+  - join 0.33 s when one side is symmetric, 2.35 s when direct is tried first (two PCs behind one public address);
+  - RTT between relayed players on different networks: median 113 ms (83–150 ms, 126 samples);
+  - host left from the menu: new host after 0.58–0.99 s, with 2 or 3 players.
 - **Deploying from Windows:** shell scripts and the EC2 user data are pinned to LF line endings, and the deploy script keeps the SSM
   parameter name intact in Git Bash. Both would have broken a deploy from a Windows checkout. `terraform test` passes there.
 
 ## Not yet verified
-- **The game over the real internet:** home vs. home vs. phone hotspot, collecting `REPORT` data.
+- **A direct connection over the internet:** it needs two cone NATs on different networks.
+- **A host killed over the internet** (not leaving from the menu), with 3 or more players.
 - **The GitHub workflow has not run.** It needs the repo pushed and the variables set (03 §3.8).
 
 ## Next steps
-1. Online test against a freshly applied stack.
-2. Real-internet test across different networks. Gather `REPORT` data with CloudWatch Logs Insights.
+1. Test with a player whose NAT is cone, once normally and once with `-forcerelay 1`, to compare direct and relayed.
+2. Kill the host online with at least 3 players.
 3. Optional improvements (02 §2.11):
    - upgrading a relayed path back to direct;
    - IPv6 path;
