@@ -136,7 +136,17 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         PeerInfo info = new PeerInfo(playerId, username, spawnSlot, peer);
         peers[playerId] = info;
         playerIdByNetPeer[peer.Id] = playerId;
+        peer.Tag = playerId;
         return info;
+    }
+
+    /// <summary>
+    /// The player behind a connection, or null for a stranger who has not joined. Either it
+    /// identified itself (with the password), or it is dialling from a roster member's address.
+    /// </summary>
+    private string PlayerIdOf(NetPeer peer)
+    {
+        return peer.Tag as string ?? FindRosterEntryByEndpoint(peer)?.playerId;
     }
 
     private void UnregisterPeer(string playerId)
@@ -465,6 +475,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     // Join failure reasons the UI shows as-is.
     public const string RefusedWrongPassword = "Wrong password";
     public const string RefusedFull = "Lobby is full";
+    public const string RefusedIdTaken = "Already in this lobby";
     public const string Unreachable = "Could not reach host";
 
     private float lastHeartbeatSendTime = 0f;
@@ -572,6 +583,10 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     private readonly List<string> electionVoters = new List<string>();
 
     private const int MaxElectionRounds = 5;
+
+    // When we won an election, and how long another winner of the same one may still turn up.
+    private float claimedHostAt = float.NegativeInfinity;
+    private const float RivalClaimWindow = 10f;
 
     // How long round 1 waits for survivors that are still connecting. A lost packet costs a
     // 500 ms retry, and whoever votes alone elects itself.
@@ -852,6 +867,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         grantedProactiveVoteTo = null;
 
         isHost = true;
+        claimedHostAt = Time.time;
         currentHostId = localPlayerId;
         state = ConnectionState.InLobby;
 
@@ -897,17 +913,21 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         if (message.newHostId == localPlayerId)
             return;
 
-        // Two peers can claim at once. Ordinal comparison gives every peer the same verdict,
-        // so the lower id always wins and the session cannot split in two.
         if (isHost)
         {
             // Stepping down while alive is only ever allowed for a claimant we voted for.
             // Without that interlock any peer could demote the host by announcing itself.
             bool grantedByUs = message.proactive && grantedProactiveVoteTo == message.newHostId;
 
-            if (!grantedByUs && string.CompareOrdinal(message.newHostId, localPlayerId) >= 0)
+            // Two peers can win the same election. Ordinal comparison gives every peer the same
+            // verdict, so the lower id wins and the session cannot split in two. Only right after
+            // our own claim: later, a low id is no reason to hand over the session.
+            bool lostTie = Time.time - claimedHostAt < RivalClaimWindow
+                && string.CompareOrdinal(message.newHostId, localPlayerId) < 0;
+
+            if (!grantedByUs && !lostTie)
             {
-                Debug.Log($"[HostMigration] Ignoring claim from {message.newHostId} - our id wins");
+                Debug.Log($"[HostMigration] Ignoring claim from {message.newHostId} - we are the host");
                 return;
             }
 
@@ -1419,15 +1439,33 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         if (state == ConnectionState.Disconnected)
             return;
 
-        byte[] data = reader.GetRemainingBytes();
-        INetworkMessage message = MessageSerializer.Deserialize(data);
+        INetworkMessage message = null;
+
+        try
+        {
+            message = MessageSerializer.Deserialize(reader.GetRemainingBytes());
+        }
+        catch (Exception e)
+        {
+            // Must not escape: it would end this PollEvents batch and lose everybody else's messages.
+            Debug.LogWarning($"[NetworkManager] Broken message from {peer}: {e.Message}");
+        }
 
         if (message == null)
         {
-            Debug.LogError("Failed to deserialize message");
+            if (isHost)
+                peer.Disconnect();
             return;
         }
-        
+
+        if (!MaySend(peer, message))
+        {
+            // Not for strangers: a flood of them must not turn into a flood of log lines.
+            if (PlayerIdOf(peer) is string id)
+                Debug.LogWarning($"[NetworkManager] Ignoring {message.GetMessageType()} from {id}");
+            return;
+        }
+
         // Only place OnMessageReceived is raised - firing it twice double-processed everything.
         HandleMessage(message, peer);
         OnMessageReceived?.Invoke(message, peer);
@@ -1494,6 +1532,47 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     }
     
 //message handling    
+
+    /// <summary>
+    /// Anyone can connect, so a connection alone proves nothing. Strangers may only ask to join,
+    /// players speak only for themselves, and only the host describes the world.
+    /// </summary>
+    private bool MaySend(NetPeer peer, INetworkMessage message)
+    {
+        // Checks the password itself.
+        if (message.GetMessageType() == MessageType.JoinLobbyRequest)
+            return true;
+
+        string sender = PlayerIdOf(peer);
+
+        // The host we are dialling, until its answer tells us who it is.
+        if (sender == null)
+            return peer == connectingPeer;
+
+        switch (message.GetMessageType())
+        {
+            case MessageType.StateUpdate:
+            case MessageType.ZombieState:
+            case MessageType.ShootEvent:
+            case MessageType.ScoreTable:
+            case MessageType.SessionRoster:
+            case MessageType.PlayerDisconnected:
+                return !isHost && sender == currentHostId;
+
+            case MessageType.InputCommand:
+                return ((InputCommandMessage)message).inputCommand.playerId == sender;
+
+            case MessageType.HostElectionRequest:
+                return ((HostElectionRequest)message).candidateId == sender;
+
+            case MessageType.HostClaim:
+                return ((HostClaimMessage)message).newHostId == sender;
+
+            default:
+                return true;
+        }
+    }
+
     private void HandleMessage(INetworkMessage message, NetPeer peer)
     {
         // Do not raise OnMessageReceived here - OnNetworkReceive does it after this returns.
@@ -1556,7 +1635,15 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         {
             // During migration this doubles as mesh identification, so a peer counts as
             // reachable for the election and is not dialled again next round.
-            if ((state == ConnectionState.HostMigration || proactiveElectionActive) && !peers.ContainsKey(request.playerId))
+            bool meshing = state == ConnectionState.HostMigration || proactiveElectionActive;
+
+            if (meshing && peers.ContainsKey(request.playerId))
+            {
+                // A second link to somebody we already reached: know who is talking on it too.
+                if (PasswordMatches(request))
+                    peer.Tag = request.playerId;
+            }
+            else if (meshing)
             {
                 // Every member knows the password, so this only stops strangers slipping in
                 // while nobody is host.
@@ -1578,6 +1665,17 @@ public class NetworkManager : MonoBehaviour, INetEventListener
                 Debug.Log($"[HostMigration] Mesh peer identified: {request.playerId}");
             }
 
+            return;
+        }
+
+        // Nobody joins as us, or as a player who is here on another connection.
+        bool idTaken = request.playerId == localPlayerId
+            || (peers.TryGetValue(request.playerId, out PeerInfo current) && current.netPeer != peer
+                && current.netPeer.ConnectionState == LiteNetLib.ConnectionState.Connected);
+
+        if (idTaken)
+        {
+            RefuseJoin(peer, request.playerUsername, RefusedIdTaken);
             return;
         }
 

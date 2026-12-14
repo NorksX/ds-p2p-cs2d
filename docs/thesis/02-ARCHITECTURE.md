@@ -172,6 +172,14 @@ the mesh, the paths already exist.
   - It costs one extra round trip at first contact. After a server restart or a changed public port, the next `HELLO` fetches a new cookie.
   - `PROBE` has no cookie check, because behind a symmetric NAT port 7001 sees another endpoint than the one the cookie belongs to. `PROBED` is simply never bigger than the request.
   - Relay frames are not covered: someone who forges a registered player's address can still have a frame forwarded to another registered player, at no gain (1:1) and within the rate limit.
+- **Who may say what (in the game, not the server).** Anyone can open a connection to a host: `LIST` gives its address and `JOIN` makes it punch. Until 2026-12-14 the host handled messages before the password check, so a stranger could move players, remove them or claim the host role; this was reproduced with a small test program against a password-protected lobby. Now every message between players passes `NetworkManager.MaySend`:
+  - a connection that has not joined may only ask to join, which checks the password;
+  - players send input, candidacies and host claims only for themselves, and nobody joins under an id that is in use;
+  - only the current host sends world state, the roster, scores and departures;
+  - a host steps down only for a claimant it voted for, or for a rival winner within 10 s of its own claim;
+  - a message that cannot be parsed is dropped and, on the host, ends the connection.
+
+  The host itself is still trusted by everyone (§2.11).
 - **Monotonic time.** Every timeout and rate limit uses `Stopwatch`, never the wall clock. A clock step (NTP, VM resync) would otherwise make every player look idle at once, and the relay would answer `NORELAY` to registered peers. This was found in the NAT testbed when the Docker VM clock jumped 16 minutes mid-run.
 - **Status page** on `127.0.0.1:8080`, reached only through an SSM port-forwarding session.
 - **Metrics:** the server can emit CloudWatch EMF lines over UDP to a local CloudWatch agent (`RDV_EMF_*`), with no SDK and no credentials in the process. This is not enabled in the current stack (03 §3.6).
@@ -181,6 +189,7 @@ the mesh, the paths already exist.
 - **Same-LAN players via the online lobby** use hairpinning or, failing that, the relay. LAN discovery still finds them directly.
 - **No IPv6 path** yet. It would be a cheap first rung for dual-stack players.
 - **Single server.** Scaling out would need lobby-sharded relays, because both peers of a pair must use the same relay.
+- **The host is trusted.** A modified copy of the game that hosts can cheat, as in any game without a dedicated server. Accepted for a game among friends.
 - **Lobby spam.** One player can open any number of lobbies, and `LIST` shows only 20. Accepted: it is a nuisance, and a limit per address would also hit players who share one.
 - **Encryption.** Everything is sent in readable form today: game state, server messages and the lobby password.
   - Other games and libraries: Valve's GameNetworkingSockets encrypts every packet (AES-GCM-256, keys agreed with Curve25519; [README](https://github.com/ValveSoftware/GameNetworkingSockets/blob/master/README.md)). Unity's Relay offers DTLS, with the key supplied by the service that sets up the connection ([docs](https://docs.unity.com/en-us/relay/dtls-encryption)).
