@@ -83,7 +83,7 @@ public sealed class TestPeer : INetEventListener
         relay.Server = server;
         Log($"socket on local port {net.LocalPort}, role {(isHost ? "host" : "joiner")}");
 
-        double nextHello = 0, nextHost = 0, nextPing = 0, nextRoster = 0, nextGame = 0, meshAt = isHost ? double.MaxValue : 10;
+        double nextHello = 0, nextHost = 0, nextList = 0, nextPing = 0, nextRoster = 0, nextGame = 0, meshAt = isHost ? double.MaxValue : 10;
         bool meshDialled = false;
 
         while (Now < seconds)
@@ -105,9 +105,10 @@ public sealed class TestPeer : INetEventListener
                 Begin(OnlineProtocol.Host); w.Put("lobby-" + name); w.Put(name + "'s game"); w.Put(roster.Count + 1); w.Put(4); w.Put(nat); Send(server);
             }
 
-            if (!isHost && !joinSent && nat != OnlineProtocol.NatUnknown && Now > 2)
+            // From 2 s on, so the hosts are listed; once a second, as the game does.
+            if (!isHost && !joinSent && nat != OnlineProtocol.NatUnknown && Now > 2 && Now >= nextList)
             {
-                // Stagger joiners slightly so the log reads well; the protocol does not need it.
+                nextList = Now + 1;
                 Begin(OnlineProtocol.List); Send(server);
             }
 
