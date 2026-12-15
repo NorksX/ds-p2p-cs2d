@@ -41,7 +41,6 @@ public struct HostOptions
 }
 
 /// <summary>
-/// Online parts (lobby server, relay path, metrics) come in part 6; until then LAN only.
 /// The only networking API the menus and HUD use: hosting, the lobby list, joining,
 /// leaving and the scoreboard. Keeps the UI independent of NetworkManager's internals.
 ///
@@ -54,8 +53,9 @@ public static class GameSession
     /// <summary>Main thread. Reason text for the player, e.g. "Wrong password", "Lobby is full", "Could not reach host".</summary>
     public static event Action<string> JoinFailed;
 
-    // Values set before NetworkManager existed; handed over when it does.
+    // Values set before NetworkManager / OnlineLobby existed; handed over when they do.
     private static string pendingPlayerName;
+    private static string pendingServerAddress;
 
     private static readonly List<DiscoveredHost> scratch = new List<DiscoveredHost>();
 
@@ -90,16 +90,33 @@ public static class GameSession
     /// Rendezvous server as "host" or "host:port"; empty = LAN only. Applies at once in the menu;
     /// set during a game it applies after leaving. -rendezvous on the command line wins.
     /// </summary>
-    public static string ServerAddress { get => ""; set { } } // part 6
+    public static string ServerAddress
+    {
+        get
+        {
+            if (OnlineLobby.Instance != null)
+                return OnlineLobby.Instance.ServerAddress;
+            return pendingServerAddress ?? (Net != null ? Net.RendezvousHost : "");
+        }
+        set
+        {
+            string address = value?.Trim() ?? "";
+            if (OnlineLobby.Instance != null)
+                OnlineLobby.Instance.SetServerAddress(address);
+            else
+                pendingServerAddress = address;
+        }
+    }
 
     /// <summary>True when -rendezvous was given: setting ServerAddress then has no effect.</summary>
-    public static bool ServerAddressLocked => false; // part 6
+    public static bool ServerAddressLocked => OnlineLobby.Instance != null && OnlineLobby.Instance.ServerAddressLocked;
 
     public static ConnectionState State => Net != null ? Net.State : ConnectionState.Disconnected;
     public static bool IsHost => Net != null && Net.IsHost;
 
     /// <summary>A join is in flight: waiting for the lobby server's introduction or for the host to accept.</summary>
-    public static bool IsJoining => State == ConnectionState.ConnectingToLobby; // part 6: or OnlineLobby is joining
+    public static bool IsJoining =>
+        State == ConnectionState.ConnectingToLobby || (OnlineLobby.Instance != null && OnlineLobby.Instance.IsJoining);
 
     /// <summary>True once the local player is spawned (in a game, as host or client).</summary>
     public static bool InGame =>
@@ -112,7 +129,14 @@ public static class GameSession
     public static int MaxPlayers => Net != null ? Net.MaxPlayers : 4;
 
     /// <summary>One line for the scoreboard footer, e.g. "Online - 1.2.3.4:5000 - cone NAT (direct P2P)" or "LAN only".</summary>
-    public static string ConnectionSummary => "LAN only"; // part 6
+    public static string ConnectionSummary
+    {
+        get
+        {
+            OnlineLobby online = OnlineLobby.Instance;
+            return online != null ? online.StatusText : "LAN only";
+        }
+    }
 
     public static bool Host(HostOptions options, out string error)
     {
@@ -147,6 +171,8 @@ public static class GameSession
     {
         if (LanDiscovery.Instance != null)
             LanDiscovery.Instance.Refresh();
+        if (OnlineLobby.Instance != null && OnlineLobby.Instance.IsActive)
+            OnlineLobby.Instance.RequestList();
     }
 
     public static void GetLobbies(List<LobbyListing> into)
@@ -184,8 +210,18 @@ public static class GameSession
             return;
         }
 
-        if (Net != null) // part 6: Metrics.JoinStarted, and online lobbies join through OnlineLobby
+        Metrics.JoinStarted();
+        if (host.IsOnline)
+        {
+            if (OnlineLobby.Instance != null)
+                OnlineLobby.Instance.Join(host, password);
+            else
+                RaiseJoinFailed("Not connected to the lobby server");
+        }
+        else if (Net != null)
+        {
             Net.JoinLobby(host.address, host.port, password);
+        }
     }
 
     /// <summary>Join by address: "1.2.3.4" with a port, or "host:port" with port &lt;= 0. LAN or a forwarded port.</summary>
@@ -213,6 +249,7 @@ public static class GameSession
             return;
         }
 
+        Metrics.JoinStarted();
         Net.JoinLobby(address, port > 0 ? port : DefaultPort, password);
     }
 
@@ -222,6 +259,8 @@ public static class GameSession
     /// </summary>
     public static void Leave()
     {
+        if (OnlineLobby.Instance != null)
+            OnlineLobby.Instance.CancelJoin();
         if (Net != null)
             Net.LeaveLobby();
     }
@@ -232,7 +271,24 @@ public static class GameSession
     /// </summary>
     public static void SendLogs(Action<string, bool> status)
     {
-        status("Not connected to the server.", false); // part 6
+        OnlineLobby online = OnlineLobby.Instance;
+        if (online == null || !online.IsConnected)
+        {
+            status("Not connected to the server.", false);
+            return;
+        }
+
+        string[] lines = Metrics.ReadAll();
+        if (lines.Length == 0)
+        {
+            status("Nothing to send yet: play a game first.", false);
+            return;
+        }
+
+        online.StartCoroutine(online.SendLog(lines, p => status(
+            p < 0f ? "The server stopped answering. Please try again."
+            : p < 1f ? $"Sending... {p * 100f:0} %"
+            : $"Sent, thank you! ({lines.Length} lines)", p >= 0f && p < 1f)));
     }
 
     public static void GetPlayers(List<PlayerRow> into)
@@ -240,6 +296,8 @@ public static class GameSession
         into.Clear();
         if (Net == null)
             return;
+
+        bool online = OnlineLobby.Instance != null && OnlineLobby.Instance.IsActive;
 
         foreach (RosterEntry entry in Net.Roster)
         {
@@ -255,12 +313,35 @@ public static class GameSession
                 kills = score.kills,
                 deaths = score.deaths,
                 pingMs = isLocal ? -1 : Net.GetPingMs(entry.playerId),
-                path = isLocal ? "" : "LAN", // part 6: Direct / Relayed
+                path = isLocal ? "" : PathTo(entry, online),
             });
         }
     }
 
     internal static void RaiseJoinFailed(string reason) => JoinFailed?.Invoke(reason);
+
+    /// <summary>For OnlineLobby: a ServerAddress set before it existed.</summary>
+    internal static bool TakePendingServerAddress(out string address)
+    {
+        address = pendingServerAddress ?? "";
+        bool had = pendingServerAddress != null;
+        pendingServerAddress = null;
+        return had;
+    }
+
+    // The relay layer tracks the path per roster endpoint (clients too, via RTT probes).
+    private static string PathTo(RosterEntry entry, bool online)
+    {
+        if (!online || !IPAddress.TryParse(entry.ipAddress, out IPAddress ip) || !RelayLayer.IsPublic(ip))
+            return "LAN";
+
+        switch (Net.Relay.GetPath(new IPEndPoint(ip, entry.listenPort)))
+        {
+            case PathKind.Direct: return "Direct";
+            case PathKind.Relayed: return "Relayed";
+            default: return "Connecting";
+        }
+    }
 
     private static int DefaultPort => Net != null && Net.Config != null ? Net.Config.gamePort : 7777;
 
@@ -279,6 +360,15 @@ public static class GameSession
         scratch.Clear();
         if (LanDiscovery.Instance != null)
             scratch.AddRange(LanDiscovery.Instance.Hosts);
+        if (OnlineLobby.Instance != null)
+        {
+            // Listed both ways: keep the LAN row.
+            foreach (DiscoveredHost online in OnlineLobby.Instance.Hosts)
+            {
+                if (!scratch.Exists(lan => lan.hostId == online.lobbyId))
+                    scratch.Add(online);
+            }
+        }
 
         foreach (DiscoveredHost host in scratch)
             lastListed[KeyOf(host)] = host;

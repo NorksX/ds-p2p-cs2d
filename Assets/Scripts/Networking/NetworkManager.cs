@@ -52,7 +52,12 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     public string CurrentHostId => currentHostId;
     public NetworkConfig Config => config;
 
+    // Online mode. The relay layer does nothing until a server is set, so LAN play is unchanged.
+    public RelayLayer Relay => relayLayer;
     public string LocalUsername => localPlayerUsername;
+    public string RendezvousHost => config != null ? config.rendezvousHost : "";
+    public int RendezvousPort => config != null ? config.rendezvousPort : OnlineProtocol.DefaultServerPort;
+    private RelayLayer relayLayer;
 
     // Election tunables are read through here, never straight off the asset, so a command line
     // can retune a demo without a rebuild. Overriding the ScriptableObject itself would be
@@ -303,7 +308,12 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         }
         
         // Initialize LiteNetLib
-        netManager = new NetManager(this);
+        relayLayer = new RelayLayer();
+        netManager = new NetManager(this, relayLayer);
+        if (GetComponent<OnlineLobby>() == null)
+            gameObject.AddComponent<OnlineLobby>();
+        if (GetComponent<Metrics>() == null)
+            gameObject.AddComponent<Metrics>();
 
         // RTT probes travel as connectionless packets on this same socket, which is what lets
         // clients measure each other without a mesh. LiteNetLib drops them silently otherwise.
@@ -603,6 +613,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
         state = ConnectionState.HostMigration;
         migrationBeganAt = Time.time;
+        Metrics.HostLost(hostSilentFor);
         votesForUs.Clear();
         isCandidate = false;
 
@@ -881,6 +892,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         Scores.MarkDirty(); // our copy is now the authoritative one
         quality.NoteMigration();
 
+        Metrics.HostReplaced(becameHost: true);
+
         Debug.Log("[HostMigration] Host claim broadcast. I am now the host.");
     }
 
@@ -962,6 +975,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         DropMeshPeers(closeNow: !steppedDown);
         quality.NoteMigration();
 
+        Metrics.HostReplaced(becameHost: false);
+
         Debug.Log($"[HostMigration] Accepted {newHostId} as host. Resuming.");
     }
 
@@ -976,6 +991,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         state = ConnectionState.InLobby;
 
         DropMeshPeers(); // currentHostId is unchanged, so only the links dialled for the vote go
+        Metrics.HostBack();
     }
 
     // UnregisterPeer only clears bookkeeping; a live link has to be closed as well.
@@ -1214,7 +1230,11 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
     private void StopSocket()
     {
+        if (OnlineLobby.Instance != null)
+            OnlineLobby.Instance.OnSocketStopping();
+
         netManager.Stop();
+        relayLayer?.Reset(); // new socket, new NAT mappings
     }
 
     private float ConnectTimeoutSeconds => config != null ? config.connectionTimeout / 1000f : 5f;
@@ -1477,6 +1497,9 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         // RTT probes arrive here rather than through HandleMessage: LiteNetLib routes an
         // unconnected packet before any peer lookup, which is exactly why one code path can
         // reach the connected host and unconnected clients alike.
+        if (OnlineLobby.Instance != null && OnlineLobby.Instance.HandleUnconnected(remoteEndPoint, reader))
+            return;
+
         quality?.HandleUnconnected(remoteEndPoint, reader);
     }
     
@@ -1744,6 +1767,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             sessionPassword = joinPassword;
             state = ConnectionState.InLobby;
             connectingPeer = null;
+            Metrics.Joined();
 
             // Track the host as a peer so SendMessageToAll reaches it.
             currentHostId = !string.IsNullOrEmpty(response.hostId) ? response.hostId : "host";

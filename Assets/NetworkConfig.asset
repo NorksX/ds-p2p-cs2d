@@ -13,6 +13,8 @@ MonoBehaviour:
   m_Name: NetworkConfig
   m_EditorClassIdentifier: Assembly-CSharp::NetworkConfig
   gamePort: 7777
+  rendezvousHost: rendezvous-09d53f1aa486bbd6.elb.eu-central-1.amazonaws.com
+  rendezvousPort: 7000
   fullStateInterval: 500
   heartbeatInterval: 200
   connectionTimeout: 5000
