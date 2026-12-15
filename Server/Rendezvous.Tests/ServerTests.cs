@@ -155,6 +155,18 @@ namespace Rendezvous.Tests
         }
 
         [Fact]
+        public void A_cut_off_host_message_adds_no_lobby_and_the_list_keeps_working()
+        {
+            using var host = new TestClient(port).GetCookie();
+            host.Send(OnlineProtocol.Host, w => { w.Put("lobby-1"); w.Put("g"); w.Put(1); });
+            Thread.Sleep(100);
+
+            host.Send(OnlineProtocol.List);
+            var r = host.Expect(OnlineProtocol.Lobbies);
+            Assert.Equal(0, r.GetInt());
+        }
+
+        [Fact]
         public void Names_are_clipped_to_the_protocol_limit()
         {
             using var host = new TestClient(port).GetCookie();

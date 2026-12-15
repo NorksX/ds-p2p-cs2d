@@ -23,8 +23,6 @@ namespace Rendezvous
     ///   RDV_HTTP_BIND     status page bind address                       (default 127.0.0.1 -
     ///                     reach it through an SSM port-forwarding session, never a public port)
     ///   RDV_LOG           file the event lines are appended to, "" = stdout only (default reports.log)
-    ///   RDV_EMF_ENDPOINT  host:port of a CloudWatch agent EMF listener   (default: metrics off)
-    ///   RDV_EMF_LOG_GROUP log group the agent writes EMF events to       (default /rendezvous/metrics)
     ///
     /// UDP RDV_PORT+1 is the NAT-classification probe port.
     /// </summary>
@@ -36,8 +34,6 @@ namespace Rendezvous
             int httpPort = EnvInt("RDV_HTTP_PORT", 8080);
             string httpBind = Environment.GetEnvironmentVariable("RDV_HTTP_BIND") ?? "127.0.0.1";
             string log = Environment.GetEnvironmentVariable("RDV_LOG") ?? "reports.log";
-            string emf = Environment.GetEnvironmentVariable("RDV_EMF_ENDPOINT");
-            string emfGroup = Environment.GetEnvironmentVariable("RDV_EMF_LOG_GROUP") ?? "/rendezvous/metrics";
 
             var server = new RendezvousServer(port, log);
             server.Start();
@@ -49,10 +45,7 @@ namespace Rendezvous
             if (healthPort > 0)
                 new HealthEndpoint(port, healthPort).Start();
 
-            if (!string.IsNullOrEmpty(emf))
-                new MetricsPublisher(server, emf, emfGroup).Start();
-
-            Console.WriteLine($"[rdv] UDP {port} (probe {port + OnlineProtocol.ProbePortOffset}), status http {httpBind}:{httpPort}, emf {(string.IsNullOrEmpty(emf) ? "off" : emf)}");
+            Console.WriteLine($"[rdv] UDP {port} (probe {port + OnlineProtocol.ProbePortOffset}), status http {httpBind}:{httpPort}");
             Thread.Sleep(Timeout.Infinite);
         }
 
@@ -229,9 +222,10 @@ namespace Rendezvous
 
         private void HandleControl(byte[] buffer, int length, IPEndPoint sender)
         {
+            // TryGet* checks the packet length; Get* would read the previous packet's bytes.
             var reader = new NetDataReader(buffer, 1, length);
-            string tag = reader.GetString();
-            Interlocked.Increment(ref ControlPackets);
+            if (!reader.TryGetString(out string tag))
+                return;
 
             // The server's own health endpoint, over loopback. It proves the UDP receive loop is
             // alive without registering a fake client.
@@ -242,14 +236,16 @@ namespace Rendezvous
                 return;
             }
 
-            if (reader.GetString() != OnlineProtocol.GameKey)
+            Interlocked.Increment(ref ControlPackets);
+
+            if (!reader.TryGetString(out string key) || key != OnlineProtocol.GameKey)
                 return; // not our game: no answer, not even an error
 
             // Before anything is stored, counted or sent elsewhere: does the sender really receive
             // mail at this address? The answer is never bigger than the request, so a forged
             // sender gains nothing from bouncing it off us.
             long cookie = CookieFor(sender);
-            if (reader.GetLong() != cookie)
+            if (!reader.TryGetLong(out long echoed) || echoed != cookie)
             {
                 var w = Reply(OnlineProtocol.Cookie);
                 w.Put(cookie);
@@ -285,7 +281,20 @@ namespace Rendezvous
                     case OnlineProtocol.Host:
                     {
                         Touch(sender);
-                        string id = reader.GetString();
+
+                        // All of it parsed before anything is stored: a short HOST must not leave a
+                        // half-filled lobby behind for every LIST to trip over.
+                        if (!reader.TryGetString(out string id) || !reader.TryGetString(out string name)
+                            || !reader.TryGetInt(out int players) || !reader.TryGetInt(out int maxPlayers)
+                            || !reader.TryGetByte(out byte hostNat))
+                            break;
+
+                        // Optional tail; a HOST without it (older client, testbed peer) keeps the defaults.
+                        string hostName = reader.TryGetString(out string hn) ? OnlineProtocol.ClipName(hn) : "";
+                        bool hasPassword = reader.TryGetBool(out bool hp) && hp;
+                        int seconds = reader.TryGetInt(out int s) ? Math.Clamp(s, 0, 7 * 24 * 3600) : 0;
+                        int hostRtt = reader.TryGetInt(out int rtt) && rtt >= 0 ? Math.Min(rtt, 10_000) : -1;
+
                         if (Lobbies.TryGetValue(id, out LobbyInfo owned) && !owned.Host.Equals(sender)
                             && MonoClock.Now - owned.LastSeen <= LobbyTimeout)
                         {
@@ -301,19 +310,16 @@ namespace Rendezvous
                             Lobbies[id] = lobby;
                             Log($"lobby {id} opened by {sender}");
                         }
-                        lobby.Name = OnlineProtocol.ClipName(reader.GetString());
-                        lobby.Players = reader.GetInt();
-                        lobby.MaxPlayers = reader.GetInt();
-                        lobby.HostNat = reader.GetByte();
+                        lobby.Name = OnlineProtocol.ClipName(name);
+                        lobby.Players = players;
+                        lobby.MaxPlayers = maxPlayers;
+                        lobby.HostNat = hostNat;
                         lobby.Host = sender;
                         lobby.LastSeen = MonoClock.Now;
-
-                        // Optional tail; a HOST without it (older client, testbed peer) keeps the defaults.
-                        lobby.HostName = reader.TryGetString(out string hostName) ? OnlineProtocol.ClipName(hostName) : "";
-                        lobby.HasPassword = reader.TryGetBool(out bool hasPassword) && hasPassword;
-                        int seconds = reader.TryGetInt(out int s) ? Math.Clamp(s, 0, 7 * 24 * 3600) : 0;
+                        lobby.HostName = hostName;
+                        lobby.HasPassword = hasPassword;
                         lobby.RunningSince = lobby.LastSeen - TimeSpan.FromSeconds(seconds);
-                        lobby.HostRttMs = reader.TryGetInt(out int rtt) && rtt >= 0 ? Math.Min(rtt, 10_000) : -1;
+                        lobby.HostRttMs = hostRtt;
                         break;
                     }
 
@@ -534,6 +540,8 @@ namespace Rendezvous
                         Clients.Remove(k);
                     foreach (var ip in controlBuckets.Where(kv => now - kv.Value.at > ClientTimeout).Select(kv => kv.Key).ToList())
                         controlBuckets.Remove(ip);
+                    foreach (var p in RelayPairs.Keys.Where(p => !Clients.ContainsKey(p.Item1) || !Clients.ContainsKey(p.Item2)).ToList())
+                        RelayPairs.Remove(p);
                     foreach (var l in Lobbies.Values.Where(l => now - l.LastSeen > LobbyTimeout).ToList())
                     {
                         Lobbies.Remove(l.Id);
@@ -600,23 +608,12 @@ namespace Rendezvous
             if (bind == "127.0.0.1")
                 listener.Prefixes.Add($"http://localhost:{port}/");
             listener.Start();
-            new Thread(() =>
+            Http.Serve(listener, "rdv-http", response =>
             {
-                while (true)
-                {
-                    HttpListenerContext ctx = listener.GetContext();
-                    try
-                    {
-                        byte[] body = Encoding.UTF8.GetBytes(Render());
-                        ctx.Response.ContentType = "text/html; charset=utf-8";
-                        ctx.Response.OutputStream.Write(body, 0, body.Length);
-                    }
-                    finally
-                    {
-                        ctx.Response.Close();
-                    }
-                }
-            }) { IsBackground = true, Name = "rdv-http" }.Start();
+                byte[] body = Encoding.UTF8.GetBytes(Render());
+                response.ContentType = "text/html; charset=utf-8";
+                response.OutputStream.Write(body, 0, body.Length);
+            });
         }
 
         private static string Nat(byte n) => n switch
@@ -671,92 +668,6 @@ namespace Rendezvous
 namespace Rendezvous
 {
     /// <summary>
-    /// Publishes server gauges/counters as CloudWatch Embedded Metric Format events over UDP to
-    /// the local CloudWatch agent (logs.metrics_collected.emf). No AWS SDK, no credentials in
-    /// the process: the agent owns both. One event per minute; counters are per-minute deltas.
-    /// </summary>
-    public sealed class MetricsPublisher
-    {
-        private readonly RendezvousServer server;
-        private readonly IPEndPoint agent;
-        private readonly string logGroup;
-        private readonly int intervalMs =
-            int.TryParse(Environment.GetEnvironmentVariable("RDV_EMF_INTERVAL_MS"), out int ms) && ms > 0 ? ms : 60_000;
-        private long lastRelayBytes, lastRelayPackets, lastRelayDropped, lastControl, lastControlDropped;
-
-        public MetricsPublisher(RendezvousServer server, string endpoint, string logGroup)
-        {
-            this.server = server;
-            int i = endpoint.LastIndexOf(':');
-            agent = new IPEndPoint(IPAddress.Parse(endpoint.Substring(0, i)), int.Parse(endpoint.Substring(i + 1)));
-            this.logGroup = logGroup;
-        }
-
-        public void Start() =>
-            new Thread(Loop) { IsBackground = true, Name = "rdv-emf" }.Start();
-
-        private void Loop()
-        {
-            using var udp = new UdpClient();
-            while (true)
-            {
-                Thread.Sleep(intervalMs);
-                try
-                {
-                    byte[] payload = Encoding.UTF8.GetBytes(Build());
-                    udp.Send(payload, payload.Length, agent);
-                }
-                catch (Exception e)
-                {
-                    Console.WriteLine($"[rdv] emf publish failed: {e.Message}");
-                }
-            }
-        }
-
-        private string Build()
-        {
-            int clients, lobbies, relayPairs;
-            long relayBytes, relayPackets, relayDropped, control, controlDropped;
-            lock (server.Gate)
-            {
-                clients = server.Clients.Count;
-                lobbies = server.Lobbies.Count;
-                relayPairs = server.RelayPairs.Count;
-                relayBytes = server.RelayBytes;
-                relayPackets = server.RelayPackets;
-                relayDropped = server.RelayDropped;
-                control = Interlocked.Read(ref server.ControlPackets);
-                controlDropped = server.ControlDropped;
-            }
-
-            long dBytes = relayBytes - lastRelayBytes, dPackets = relayPackets - lastRelayPackets;
-            long dDropped = relayDropped - lastRelayDropped, dControl = control - lastControl;
-            long dControlDropped = controlDropped - lastControlDropped;
-            lastRelayBytes = relayBytes; lastRelayPackets = relayPackets; lastRelayDropped = relayDropped;
-            lastControl = control; lastControlDropped = controlDropped;
-
-            long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            // Single line, as the agent requires. Hand-written to avoid a JSON dependency.
-            return "{\"_aws\":{\"Timestamp\":" + ts + ",\"LogGroupName\":\"" + logGroup + "\"," +
-                   "\"CloudWatchMetrics\":[{\"Namespace\":\"Rendezvous\",\"Dimensions\":[[\"Service\"]],\"Metrics\":[" +
-                   "{\"Name\":\"RegisteredClients\",\"Unit\":\"Count\"}," +
-                   "{\"Name\":\"OpenLobbies\",\"Unit\":\"Count\"}," +
-                   "{\"Name\":\"RelayedPairs\",\"Unit\":\"Count\"}," +
-                   "{\"Name\":\"RelayBytes\",\"Unit\":\"Bytes\"}," +
-                   "{\"Name\":\"RelayDropped\",\"Unit\":\"Count\"}," +
-                   "{\"Name\":\"ControlPackets\",\"Unit\":\"Count\"}," +
-                   "{\"Name\":\"ControlRateLimited\",\"Unit\":\"Count\"}]}]}," +
-                   "\"Service\":\"rendezvous\"," +
-                   $"\"RegisteredClients\":{clients},\"OpenLobbies\":{lobbies},\"RelayedPairs\":{relayPairs}," +
-                   $"\"RelayBytes\":{dBytes},\"RelayPackets\":{dPackets},\"RelayDropped\":{dDropped}," +
-                   $"\"ControlPackets\":{dControl},\"ControlRateLimited\":{dControlDropped}}}";
-        }
-    }
-}
-
-namespace Rendezvous
-{
-    /// <summary>
     /// Health check for the load balancer: GET /healthz on RDV_HEALTH_PORT answers 200 only if the
     /// UDP service itself answers a HEALTH probe on loopback within 500 ms - so a wedged receive
     /// loop, not just a dead process, takes the instance out of service and gets it replaced.
@@ -780,24 +691,13 @@ namespace Rendezvous
             var listener = new HttpListener();
             listener.Prefixes.Add($"http://{bind}:{httpPort}/healthz/");
             listener.Start();
-            new Thread(() =>
+            Http.Serve(listener, "rdv-health", response =>
             {
-                while (true)
-                {
-                    HttpListenerContext ctx = listener.GetContext();
-                    try
-                    {
-                        bool ok = ProbeUdp();
-                        ctx.Response.StatusCode = ok ? 200 : 503;
-                        byte[] body = Encoding.UTF8.GetBytes(ok ? "ok\n" : "udp service not answering\n");
-                        ctx.Response.OutputStream.Write(body, 0, body.Length);
-                    }
-                    finally
-                    {
-                        ctx.Response.Close();
-                    }
-                }
-            }) { IsBackground = true, Name = "rdv-health" }.Start();
+                bool ok = ProbeUdp();
+                response.StatusCode = ok ? 200 : 503;
+                byte[] body = Encoding.UTF8.GetBytes(ok ? "ok\n" : "udp service not answering\n");
+                response.OutputStream.Write(body, 0, body.Length);
+            });
         }
 
         private bool ProbeUdp()
@@ -819,6 +719,40 @@ namespace Rendezvous
             {
                 return false;
             }
+        }
+    }
+}
+
+namespace Rendezvous
+{
+    public static class Http
+    {
+        /// <summary>
+        /// Answers requests one at a time on a background thread. Nothing may escape it: an
+        /// unhandled exception on any thread ends the process, and every lobby with it. A browser
+        /// tab closed in the middle of a reply is enough to cause one.
+        /// </summary>
+        public static void Serve(HttpListener listener, string name, Action<HttpListenerResponse> respond)
+        {
+            new Thread(() =>
+            {
+                while (listener.IsListening)
+                {
+                    HttpListenerContext ctx = null;
+                    try
+                    {
+                        ctx = listener.GetContext();
+                        respond(ctx.Response);
+                    }
+                    catch (Exception)
+                    {
+                    }
+                    finally
+                    {
+                        try { ctx?.Response.Close(); } catch (Exception) { }
+                    }
+                }
+            }) { IsBackground = true, Name = name }.Start();
         }
     }
 }

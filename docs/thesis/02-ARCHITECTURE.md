@@ -186,7 +186,6 @@ the mesh, the paths already exist.
   The host itself is still trusted by everyone (§2.11).
 - **Monotonic time.** Every timeout and rate limit uses `Stopwatch`, never the wall clock. A clock step (NTP, VM resync) would otherwise make every player look idle at once, and the relay would answer `NORELAY` to registered peers. This was found in the NAT testbed when the Docker VM clock jumped 16 minutes mid-run.
 - **Status page** on `127.0.0.1:8080`, reached only through an SSM port-forwarding session.
-- **Metrics:** the server can emit CloudWatch EMF lines over UDP to a local CloudWatch agent (`RDV_EMF_*`), with no SDK and no credentials in the process. This is not enabled in the current stack (03 §3.6).
 
 ## 2.11 Known limitations / future work
 - **No upgrade path.** A relayed pair is never upgraded back to direct within a session.
