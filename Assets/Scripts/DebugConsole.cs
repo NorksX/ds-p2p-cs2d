@@ -20,8 +20,11 @@ public class DebugConsole : MonoBehaviour
     [Tooltip("Key that shows/hides the whole overlay")]
     [SerializeField] private Key toggleKey = Key.F1;
 
-    [Tooltip("Start hidden, so the overlay does not cover a normal play session")]
+    [Tooltip("Start with the log collapsed when the overlay is on")]
     [SerializeField] private bool startHidden = false;
+
+    /// <summary>Options toggle. Off draws nothing and ignores the key; logs are still collected.</summary>
+    public static bool OverlayEnabled { get; set; }
 
     private const int MaxEntries = 400;
     private const string Untagged = "misc";
@@ -67,6 +70,9 @@ public class DebugConsole : MonoBehaviour
 
     private void Update()
     {
+        if (!OverlayEnabled)
+            return;
+
         // A serialized field keeps its raw integer across a type change, and a domain reload
         // restores it into the new type. KeyCode.F1 is 282, which is not a valid Input System
         // Key, and the Keyboard indexer throws on it every single frame. Validate rather than
@@ -138,6 +144,9 @@ public class DebugConsole : MonoBehaviour
 
     private void OnGUI()
     {
+        if (!OverlayEnabled)
+            return;
+
         if (lineStyle == null)
         {
             lineStyle = new GUIStyle(GUI.skin.label) { richText = true, wordWrap = false, fontSize = 12 };

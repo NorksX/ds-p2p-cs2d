@@ -1,0 +1,51 @@
+/* Design tokens. Direction: desert outpost at dusk - warm charcoal translucent panels, one sand/amber accent. */
+:root {
+    /* surfaces (alphas are tuned for linear colour space: light overlays blend stronger, dark ones weaker, than in CSS) */
+    --c-scrim: rgba(10, 8, 6, 0.90);
+    --c-panel: rgb(23, 20, 17);
+    --c-panel-raised: rgb(40, 35, 30);
+    --c-panel-hover: rgb(54, 47, 39);
+    --c-panel-press: rgb(30, 26, 22);
+    --c-well: rgba(0, 0, 0, 0.34);
+    --c-line: rgba(255, 228, 190, 0.05);
+    --c-line-strong: rgba(255, 228, 190, 0.12);
+    --c-line-hover: rgba(255, 228, 190, 0.28);
+
+    /* accent */
+    --c-accent: rgb(234, 166, 64);
+    --c-accent-hover: rgb(246, 188, 98);
+    --c-accent-press: rgb(205, 140, 46);
+    --c-accent-soft: rgba(234, 166, 64, 0.15);
+    --c-on-accent: rgb(30, 19, 8);
+
+    /* text */
+    --c-text: rgb(245, 238, 226);
+    --c-text-2: rgb(190, 178, 160);
+    --c-text-3: rgb(150, 139, 123);
+
+    /* semantic */
+    --c-good: rgb(134, 206, 112);
+    --c-warn: rgb(236, 198, 104);
+    --c-bad: rgb(240, 112, 88);
+    --c-hp: rgb(222, 74, 56);
+
+    /* type scale (px at 1920x1080) */
+    --fs-caption: 16px;
+    --fs-body: 20px;
+    --fs-label: 22px;
+    --fs-h3: 26px;
+    --fs-h2: 42px;
+    --fs-h1: 58px;
+    --fs-display: 148px;
+
+    /* fonts: Jersey 10 for titles, Inter for everything else */
+    --font-title: url("Fonts/Jersey10-Regular SDF.asset");
+    --font-strong: url("Fonts/Inter-SemiBold SDF.asset");
+
+    --radius: 6px;
+    --radius-lg: 12px;
+
+    -unity-font-definition: url("Fonts/Inter-Regular SDF.asset");
+    font-size: 20px;
+    color: rgb(245, 238, 226);
+}

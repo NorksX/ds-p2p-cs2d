@@ -1,0 +1,23 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Style src="Hud.uss" />
+    <ui:VisualElement class="hud">
+        <ui:VisualElement class="hud__bottom">
+            <ui:VisualElement name="health" class="hud-health">
+                <ui:VisualElement class="row hud-health__top">
+                    <ui:VisualElement name="health-icon" class="icon icon--heart hud-health__icon" />
+                    <ui:Label name="health-caption" text="HEALTH" class="hud-health__caption" />
+                    <ui:Label name="health-value" class="hud-health__value" />
+                </ui:VisualElement>
+                <ui:VisualElement class="hud-health__track">
+                    <ui:VisualElement name="health-fill" class="hud-health__fill" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement class="row hud-hints">
+            <ui:Label text="ESC" class="keycap" />
+            <ui:Label text="Menu" class="hud-hints__text" />
+            <ui:Label text="TAB" class="keycap" />
+            <ui:Label text="Players" class="hud-hints__text" />
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

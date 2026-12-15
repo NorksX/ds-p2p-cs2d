@@ -1,0 +1,34 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Style src="Menus.uss" />
+    <ui:VisualElement class="screen scrim center">
+        <ui:VisualElement name="card" class="card form-card">
+            <ui:VisualElement class="card__header">
+                <ui:Label text="Host game" class="h1" />
+                <ui:Label text="Start a lobby that players on your network or online can join." class="body muted wrap" />
+            </ui:VisualElement>
+            <ui:VisualElement class="field">
+                <ui:Label text="PLAYER NAME" class="field__label" />
+                <ui:TextField name="player-name" class="input" max-length="24" />
+            </ui:VisualElement>
+            <ui:VisualElement class="field">
+                <ui:Label text="LOBBY NAME" class="field__label" />
+                <ui:TextField name="lobby-name" class="input" max-length="24" />
+            </ui:VisualElement>
+            <ui:VisualElement class="row form-row">
+                <ui:VisualElement class="field grow">
+                    <ui:Label text="PASSWORD" class="field__label" />
+                    <ui:TextField name="password" class="input" password="true" max-length="32" placeholder-text="Optional" />
+                </ui:VisualElement>
+                <ui:VisualElement class="field field--port">
+                    <ui:Label text="PORT" class="field__label" />
+                    <ui:TextField name="port" class="input" max-length="5" value="7777" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+            <ui:Label name="error" class="form-error is-hidden" />
+            <ui:VisualElement class="card__footer">
+                <ui:Button name="back-button" text="Back" class="btn btn--ghost" />
+                <ui:Button name="host-button" text="Host game" class="btn btn--primary" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

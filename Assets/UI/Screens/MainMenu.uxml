@@ -1,0 +1,24 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:Style src="Menus.uss" />
+    <ui:VisualElement class="screen main-menu">
+        <ui:VisualElement class="main-menu__column">
+            <ui:Label text="TOP-DOWN CO-OP SURVIVAL" class="eyebrow" />
+            <ui:VisualElement class="main-menu__title">
+                <ui:Label text="ZOMBIE" class="display" />
+                <ui:Label text="P2P" class="display main-menu__title-accent" />
+            </ui:VisualElement>
+            <ui:Label text="Survive the horde with up to four players, on your network or online." class="main-menu__tagline" />
+            <ui:VisualElement class="main-menu__buttons">
+                <ui:Button name="host-button" text="Host game" class="menu-btn" />
+                <ui:Button name="join-button" text="Join game" class="menu-btn" />
+                <ui:Button name="options-button" text="Options" class="menu-btn" />
+                <ui:Button name="quit-button" text="Quit" class="menu-btn menu-btn--quiet" />
+            </ui:VisualElement>
+        </ui:VisualElement>
+        <ui:VisualElement class="main-menu__footer">
+            <ui:Label name="player-line" class="body" />
+            <ui:Label name="server-line" class="caption" />
+        </ui:VisualElement>
+        <ui:Label name="version" class="caption main-menu__version" />
+    </ui:VisualElement>
+</ui:UXML>

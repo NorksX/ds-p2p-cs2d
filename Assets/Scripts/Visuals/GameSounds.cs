@@ -36,9 +36,7 @@ public class GameSounds : MonoBehaviour
 
     private void Update()
     {
-        NetworkManager net = NetworkManager.Instance; // TODO part 3: GameSession.InGame
-        bool inGame = net != null && PlayerSpawner.Instance != null && PlayerSpawner.Instance.GetPlayer(net.LocalPlayerId) != null;
-        AudioClip wanted = inGame ? gameMusic : menuMusic;
+        AudioClip wanted = GameSession.InGame ? gameMusic : menuMusic;
 
         // Fade out, swap, fade in.
         fade = Mathf.MoveTowards(fade, music.clip == wanted ? 1f : 0f, FadeSpeed * Time.unscaledDeltaTime);
