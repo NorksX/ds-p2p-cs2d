@@ -53,10 +53,10 @@ module "deploy_role" {
 
   create_inline_policy = true
   inline_policy_permissions = {
-    UploadRelease = { actions = ["s3:PutObject"], resources = ["${module.releases.s3_bucket_arn}/releases/*"] }
+    UploadRelease = { actions = ["s3:PutObject", "s3:GetObject"], resources = ["${module.releases.s3_bucket_arn}/releases/*"] }
     PointRelease  = { actions = ["ssm:PutParameter", "ssm:GetParameter"], resources = [aws_ssm_parameter.release.arn] }
     RollInstances = {
-      actions   = ["autoscaling:StartInstanceRefresh", "autoscaling:SetDesiredCapacity"]
+      actions   = ["autoscaling:StartInstanceRefresh", "autoscaling:CancelInstanceRefresh", "autoscaling:SetDesiredCapacity"]
       resources = [module.asg.autoscaling_group_arn]
     }
     Describe = {

@@ -106,3 +106,6 @@ InitTestScene*.unity*
 /Server/**/*.log
 !/Server/**/*.csproj
 !/Tools/**/*.csproj
+
+# Saved server logs (scripts/save-logs.sh): they hold players' IP addresses
+/server-logs/

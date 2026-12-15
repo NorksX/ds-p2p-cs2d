@@ -38,14 +38,16 @@ else
   if command -v dotnet >/dev/null; then
     $PUBLISH -o "$OUT/publish"
   else
-    docker run --rm -v "$PWD":/src -v "$OUT":/out -w /src mcr.microsoft.com/dotnet/sdk:8.0 $PUBLISH -o /out/publish
+    MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD":/src -v "$OUT":/out -w /src mcr.microsoft.com/dotnet/sdk:8.0 $PUBLISH -o /out/publish
   fi
   tar -czf "$OUT/$RELEASE.tar.gz" -C "$OUT/publish" .
   aws s3 cp --only-show-errors "$OUT/$RELEASE.tar.gz" "s3://$BUCKET/releases/$RELEASE.tar.gz"
 fi
 
 # Git Bash on Windows would turn the leading "/" into a Windows path.
-MSYS_NO_PATHCONV=1 aws ssm put-parameter --name "$PARAM" --value "$RELEASE" --overwrite >/dev/null
+point() { MSYS_NO_PATHCONV=1 aws ssm put-parameter --name "$PARAM" --value "$1" --overwrite >/dev/null; }
+PREVIOUS=$(MSYS_NO_PATHCONV=1 aws ssm get-parameter --name "$PARAM" --query Parameter.Value --output text)
+point "$RELEASE"
 
 DESIRED=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$ASG" \
   --query 'AutoScalingGroups[0].DesiredCapacity' --output text)
@@ -59,13 +61,22 @@ fi
 REFRESH=$(aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG" \
   --query InstanceRefreshId --output text)
 echo "Release $RELEASE: instance refresh $REFRESH started (launch before terminate, gated by NLB health)."
+DEADLINE=$((SECONDS + 900))
 while :; do
   STATUS=$(aws autoscaling describe-instance-refreshes --auto-scaling-group-name "$ASG" \
     --instance-refresh-ids "$REFRESH" --query 'InstanceRefreshes[0].Status' --output text)
   echo "  $STATUS"
   case $STATUS in
     Successful) exit 0 ;;
-    Failed | Cancelled | RollbackSuccessful | RollbackFailed) exit 1 ;;
+    Pending | InProgress | Baking) [ $SECONDS -lt $DEADLINE ] || break ;;
+    *) break ;;
   esac
   sleep 20
 done
+
+# Never healthy. The old instance still serves, but the next replacement would boot this release:
+# stop the refresh and point back at the previous one.
+aws autoscaling cancel-instance-refresh --auto-scaling-group-name "$ASG" >/dev/null 2>&1 || true
+point "$PREVIOUS"
+echo "Release $RELEASE failed ($STATUS); the release pointer is back on $PREVIOUS." >&2
+exit 1

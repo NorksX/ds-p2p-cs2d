@@ -98,12 +98,14 @@ check "read the release pointer"          "docker exec $NAME grep -q 'ssm get-pa
 check "fetched releases/<sha>.tar.gz"     "docker exec $NAME grep -q 's3://test-bucket/releases/test-release.tar.gz' /var/log/stub-calls.log"
 check "CloudWatch agent configured"       "docker exec $NAME grep -q 'agent-ctl -a fetch-config -m ec2 -s -c ssm:AmazonCloudWatch-rendezvous' /var/log/stub-calls.log"
 check "/healthz answers 200"              "[ \"\$(docker exec $NAME curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/healthz)\" = 200 ]"
-check "HELLO is answered with WELCOME"    "docker exec $NAME python3 -c \"
+# A first HELLO carries no cookie yet; the server answers with the one to use.
+GAME_KEY=$(sed -n 's/.*GameKey = "\(.*\)".*/\1/p' Assets/Scripts/Networking/Online/OnlineProtocol.cs)
+check "HELLO is answered with COOKIE"     "docker exec $NAME python3 -c \"
 import socket,struct
 s=lambda x:struct.pack('<H',len(x)+1)+x.encode()
 u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);u.settimeout(2)
-u.sendto(bytes([8])+s('HELLO')+s('boot-test')+bytes([1]),('127.0.0.1',7000))
-assert b'WELCOME' in u.recvfrom(512)[0]\""
+u.sendto(bytes([8])+s('HELLO')+s('$GAME_KEY')+bytes(8)+s('boot-test')+bytes([1]),('127.0.0.1',7000))
+assert b'COOKIE' in u.recvfrom(512)[0]\""
 check "server log written"                "docker exec $NAME grep -q 'UDP 7000' /var/log/rendezvous/server.log"
 
 if [ $fail -ne 0 ]; then

@@ -75,7 +75,9 @@ jobs:
 
   deploy:
     name: Deploy server
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Only when started by hand: the stack lives for a few days at a time, so most pushes find
+    # no stack (or stale repository variables) to deploy to.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: [server-tests, nat-testbed, terraform]
     runs-on: ubuntu-latest
     environment: production # the IAM role trusts only this environment

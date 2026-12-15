@@ -75,7 +75,7 @@ preservation. So the instance's public IP is unreachable for players.
 | `t4g.small` Graviton, IMDSv2 only, encrypted gp3 | Small and cheap. The server is built for linux-arm64 |
 | `health_check_type = ELB` | The instance is replaced when the *application* fails its health check, not only when the VM fails |
 | Maintenance policy min 100 % / max 200 % | **Launch before terminate** for every replacement |
-| Instance refresh: rolling, min 100 / max 200, auto-rollback | Deploys and launch-template changes roll out the same way. A release that never becomes healthy is rolled back |
+| Instance refresh: rolling, min 100 / max 200, auto-rollback | Launch-template changes from Terraform roll out this way and roll back on failure. A deploy starts its own refresh: if the new release is not healthy within 15 min, `deploy-server.sh` cancels it and points the release parameter back at the previous release |
 | **Desired capacity 0 at creation**, ignored afterwards | Nothing runs before there is a release. The first deploy sets it to 1 |
 
 **Boot (user data)** has four steps:
@@ -101,14 +101,14 @@ systemd opens the log file, so the service needs no write access anywhere.
 3. set the pointer;
 4. **first deploy:** set desired capacity to 1. **Later deploys:** start an instance refresh, which is launch-before-terminate and gated by NLB health.
 
-**Rollback:** `scripts/deploy-server.sh <previous-sha>`.
+**Rollback:** `scripts/deploy-server.sh <previous-sha>`. A rollout that fails puts the pointer back by itself.
 
 CI uses the deploy role through **GitHub OIDC**. The trust is limited to one repository **and**
 its protected `production` environment. The pipeline has these jobs:
 - **server-tests:** xUnit;
 - **nat-testbed:** six NAT scenarios in Docker;
 - **terraform:** `fmt`, `validate`, offline `terraform test` with a mocked provider, `tflint`, and a boot test that runs the real user data in an Amazon Linux 2023 systemd container;
-- **deploy:** only on `main`.
+- **deploy:** only when started by hand (`workflow_dispatch`) on `main`, because the stack is not always up.
 
 ## 3.5 Verified live (2026-11-27, eu-central-1, then destroyed)
 
@@ -134,7 +134,7 @@ The live run found two bugs that the offline tests could not, and both are fixed
 | Private subnets + VPC endpoints (ssm, ssmmessages, ec2messages, logs, S3 gateway) | No public IP and no internet egress for the instance | 4 interface endpoints × 2 AZs cost more than everything else combined. The security group already blocks all inbound except from the NLB |
 | Customer-managed KMS key for logs and the bucket | Key policy control, separate audit | The AWS-managed encryption at rest is enough for build artifacts and game logs |
 | VPC flow logs | Audit of accepted and rejected flows | Not needed to evaluate NAT traversal. Client `REPORT` lines cover that |
-| CloudWatch alarms → SNS, dashboard, EMF metrics | Alerts and graphs | Nobody is on call for a stack that lives a few hours. The server already supports EMF (`RDV_EMF_*`) if it is wanted |
+| CloudWatch alarms → SNS, dashboard, EMF metrics | Alerts and graphs | Nobody is on call for a stack that lives a few days |
 | Elastic IPs on the NLB (`subnet_mapping`) | Fixed addresses | Clients use the DNS name |
 | Remote state (S3 backend with `use_lockfile`) | Shared, locked state | One person applies and destroys it |
 

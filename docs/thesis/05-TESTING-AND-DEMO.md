@@ -103,7 +103,8 @@ aws logs filter-log-events --log-group-name /rendezvous/server --filter-pattern 
   | sed -nE 's/^.* log [0-9]+\/[0-9]+ //p' | sed -E 's/ \| (20[0-9]{2}-)/\n\1/g' | sort -u
 ```
 
-Do this **before** `terraform destroy`: the log group is deleted with the stack.
+Save the whole log **before** `terraform destroy`, which deletes the log group with the stack:
+`aws-vault exec personal -- scripts/save-logs.sh` writes it to `server-logs/` (ignored by git: it holds IP addresses).
 
 **Direct vs. relayed on the same two PCs:** play once normally, then start one copy with `-forcerelay 1` and join again.
 
