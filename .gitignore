@@ -97,3 +97,15 @@ InitTestScene*.unity*
 
 # Auto-generated scenes by play mode tests
 /[Aa]ssets/[Ii]nit[Tt]est[Ss]cene*.unity*
+# .NET server, tests and NAT testbed peer
+/Server/**/bin/
+/Server/**/obj/
+/Tools/**/bin/
+/Tools/**/obj/
+/Tools/NatTestbed/logs-*.txt
+/Server/**/*.log
+!/Server/**/*.csproj
+!/Tools/**/*.csproj
+
+# Saved server logs (scripts/save-logs.sh): they hold players' IP addresses
+/server-logs/
