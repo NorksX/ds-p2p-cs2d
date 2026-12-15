@@ -19,6 +19,8 @@ GameObject:
   - component: {fileID: 6955758100584954361}
   - component: {fileID: 2125046066948985008}
   - component: {fileID: -4652886866228155057}
+  - component: {fileID: 1772996018814243081}
+  - component: {fileID: 5353761165932208066}
   m_Layer: 0
   m_Name: Player
   m_TagString: Player
@@ -88,10 +90,10 @@ SpriteRenderer:
   m_GlobalIlluminationMeshLod: 0
   m_SortingLayerID: 0
   m_SortingLayer: 0
-  m_SortingOrder: 1
+  m_SortingOrder: 2
   m_MaskInteraction: 0
-  m_Sprite: {fileID: 7482667652216324306, guid: 311925a002f4447b3a28927169b83ea6, type: 3}
-  m_Color: {r: 1, g: 0.023584902, b: 0.023584902, a: 1}
+  m_Sprite: {fileID: 21300000, guid: b8aa8ce46d6c64d49a7575e4b0052ec0, type: 3}
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
@@ -294,11 +296,15 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: '::'
   moveSpeed: 5
+  obstacleMask:
+    serializedVersion: 2
+    m_Bits: 1
+  footprintRadius: 0.35
   shootRange: 20
   shootMask:
     serializedVersion: 2
     m_Bits: 64
-  tracerPrefab: {fileID: 6862607128320443633, guid: 678af0bcb2544c34ea8e5a4613e7312a, type: 3}
+  shotPrefab: {fileID: 8456964646206137039, guid: c7dca37aafbe97d4e8140d356b31d37a, type: 3}
 --- !u!114 &7599522371815359176
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -329,8 +335,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PlayerHealth
   maxHealth: 10
   currentHealth: 0
-  healthFill: {fileID: 0}
-  healthText: {fileID: 0}
+  respawnDelay: 3
 --- !u!114 &6955758100584954361
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -345,6 +350,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PlayerTickSimulation
   player: {fileID: 8763021515595167486}
   buffer: {fileID: 2125046066948985008}
+  positionTolerance: 0.05
 --- !u!114 &2125046066948985008
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -370,3 +376,33 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 250b2ee9cc566544381f867701421fcb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::NetworkInputSender
+--- !u!114 &1772996018814243081
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1178125790276681881}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f3a9b72bdb1f3634b89357f62fe75ca3, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerSkin
+  skins:
+  - {fileID: 21300000, guid: b8aa8ce46d6c64d49a7575e4b0052ec0, type: 3}
+  - {fileID: 21300000, guid: 3566810704934954ab2705c411f56815, type: 3}
+  - {fileID: 21300000, guid: 0ec1ec9db877d2a499d6bbdf4f1f43a2, type: 3}
+  - {fileID: 21300000, guid: 280cd03b44c46374ea6e64251140aff2, type: 3}
+--- !u!114 &5353761165932208066
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1178125790276681881}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 108b493f712353241890de8019576b07, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Footsteps
+  stride: 1.6

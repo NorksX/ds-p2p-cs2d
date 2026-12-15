@@ -55,6 +55,20 @@ public class WalkableMap : MonoBehaviour
         return tilemap.HasTile(tilemap.WorldToCell(worldPosition));
     }
 
+    /// <summary>How far a shot travels before it leaves the map; maxDistance if it never does.</summary>
+    public float DistanceToWall(Vector2 origin, Vector2 direction, float maxDistance)
+    {
+        const float step = 0.1f;
+
+        for (float d = step; d < maxDistance; d += step)
+        {
+            if (!IsWalkable(origin + direction * d))
+                return d;
+        }
+
+        return maxDistance;
+    }
+
     /// <summary>
     /// Samples the footprint rather than just the centre, so nothing can stand half over the
     /// void. Keep the radius smaller than the collider or one-tile gaps become impassable.
