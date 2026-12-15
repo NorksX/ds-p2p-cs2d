@@ -36,6 +36,7 @@ public class OnlineLobby : MonoBehaviour
     private const float HostInterval = 2f;
     private const float LobbyListTtl = 4f;
     private const float JoinReplyTimeout = 3f;
+    private const float JoinRetryInterval = 0.5f;
     private const int PunchCount = 6;
     private const float PunchSpacing = 0.15f;
     private const float LogSpacing = 0.12f;   // the server takes 20 messages/s from one address
@@ -79,6 +80,7 @@ public class OnlineLobby : MonoBehaviour
     private string joiningLobbyId;
     private string joinPassword = "";
     private float joinDeadline;
+    private float nextJoinSend;
 
     private readonly NetDataWriter writer = new NetDataWriter();
     private readonly List<DiscoveredHost> lobbies = new List<DiscoveredHost>();
@@ -89,8 +91,6 @@ public class OnlineLobby : MonoBehaviour
     /// <summary>The server answered one of our last HELLOs.</summary>
     public bool IsConnected => server != null && Time.time - lastWelcome < 3 * HelloInterval;
 
-    public byte NatType => natType;
-    public string PublicEndpoint => publicEndpoint;
     public IEnumerable<DiscoveredHost> Hosts =>
         Time.time - lobbiesReceivedAt < LobbyListTtl ? lobbies : (IEnumerable<DiscoveredHost>)Array.Empty<DiscoveredHost>();
 
@@ -352,6 +352,10 @@ public class OnlineLobby : MonoBehaviour
             Debug.Log($"[Online] Rendezvous server is {server}");
         }
 
+        // One lost packet, a rate-limited JOIN or a stale cookie must not fail the join.
+        if (joiningLobbyId != null && Time.time >= nextJoinSend)
+            SendJoin();
+
         // Always keep the game socket open while online: we must stay registered and reachable
         // even between games, and the socket's NAT mapping IS our identity.
         nm.EnsureSocketRunning();
@@ -363,6 +367,8 @@ public class OnlineLobby : MonoBehaviour
             cookie = 0;
             welcomePort = probedPort = -1;
             natType = OnlineProtocol.NatUnknown;
+            publicEndpoint = "";
+            lastWelcome = -100f;
             relay.ForceRelay = false;
             advertising = false;
             nextHello = 0f;
@@ -417,10 +423,17 @@ public class OnlineLobby : MonoBehaviour
         joinPassword = password ?? "";
         joinDeadline = Time.time + JoinReplyTimeout;
 
-        Begin(OnlineProtocol.Join);
-        writer.Put(host.lobbyId);
-        Send(server);
+        SendJoin();
         Debug.Log($"[Online] Asking to join lobby {host.lobbyId} at {host.Endpoint}");
+    }
+
+    // Repeated until JOINING or NOLOBBY arrives. The server answers every copy the same way.
+    private void SendJoin()
+    {
+        nextJoinSend = Time.time + JoinRetryInterval;
+        Begin(OnlineProtocol.Join);
+        writer.Put(joiningLobbyId);
+        Send(server);
     }
 
     /// <summary>
@@ -460,7 +473,10 @@ public class OnlineLobby : MonoBehaviour
             {
                 long issued = reader.GetLong();
                 if (issued != cookie)
-                    nextHello = 0f; // register with it at once
+                {
+                    nextHello = 0f;    // register with it at once
+                    nextJoinSend = 0f; // a JOIN with the old cookie was dropped
+                }
                 cookie = issued;
                 break;
             }
@@ -625,6 +641,7 @@ public class OnlineLobby : MonoBehaviour
         Debug.Log($"[Online] NAT: {NatDescription} (local port {boundPort}, public port {welcomePort}, probe saw {probedPort})");
         SendReport($"nat={natType} local={boundPort} public={welcomePort} probe={probedPort}");
         nextHello = 0f; // re-register promptly with the NAT type filled in
+        nextHost = 0f;  // and list our lobby now rather than at the next interval
     }
 
     // ------------------------------------------------------------------ hosting

@@ -57,7 +57,6 @@ public sealed class RelayLayer : PacketLayerBase
 
     private sealed class PathState
     {
-        public IPEndPoint endPoint;
         public long firstSendTimestamp;
         public long lastSendTimestamp;
         public int sendsWithoutReply;
@@ -123,17 +122,6 @@ public sealed class RelayLayer : PacketLayerBase
     {
         lock (gate)
             return endPoint.AddressFamily == AddressFamily.InterNetwork && paths.TryGetValue(Key(endPoint), out PathState s) ? s.kind : PathKind.Pending;
-    }
-
-    public List<KeyValuePair<IPEndPoint, PathKind>> Snapshot()
-    {
-        var list = new List<KeyValuePair<IPEndPoint, PathKind>>();
-        lock (gate)
-        {
-            foreach (var s in paths.Values)
-                list.Add(new KeyValuePair<IPEndPoint, PathKind>(s.endPoint, s.kind));
-        }
-        return list;
     }
 
     /// <summary>Path transitions since the last call. Drain from the main thread for logging/UI.</summary>
@@ -276,7 +264,7 @@ public sealed class RelayLayer : PacketLayerBase
         if (!paths.TryGetValue(key, out PathState state))
         {
             // Keep a private copy: LiteNetLib may reuse or subclass endpoint instances.
-            state = new PathState { endPoint = new IPEndPoint(endPoint.Address, endPoint.Port) };
+            state = new PathState();
             paths[key] = state;
         }
         return state;
