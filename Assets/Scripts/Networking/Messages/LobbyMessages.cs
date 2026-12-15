@@ -11,13 +11,17 @@ public class JoinLobbyRequest : INetworkMessage
     // Port this peer listens on, so the roster can carry a dialable endpoint for migration.
     public int listenPort;
 
+    // Checked by the host; empty for an open lobby. Plaintext - see GameSession.
+    public string password;
+
     public JoinLobbyRequest() { }
 
-    public JoinLobbyRequest(string playerId, string playerUsername, int listenPort)
+    public JoinLobbyRequest(string playerId, string playerUsername, int listenPort, string password = "")
     {
         this.playerId = playerId;
         this.playerUsername = playerUsername;
         this.listenPort = listenPort;
+        this.password = password;
     }
 
     public MessageType GetMessageType() => MessageType.JoinLobbyRequest;
@@ -27,6 +31,7 @@ public class JoinLobbyRequest : INetworkMessage
         writer.Write(playerId);
         writer.Write(playerUsername);
         writer.Write(listenPort);
+        writer.Write(password ?? "");
     }
 
     public void Deserialize(BinaryReader reader)
@@ -34,6 +39,7 @@ public class JoinLobbyRequest : INetworkMessage
         playerId = reader.ReadString();
         playerUsername = reader.ReadString();
         listenPort = reader.ReadInt32();
+        password = reader.ReadString();
     }
 }
 

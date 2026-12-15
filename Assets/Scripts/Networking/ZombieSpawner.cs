@@ -127,6 +127,22 @@ public class ZombieSpawner : MonoBehaviour
         flowField.Rebuild(WalkableMap.Instance, flowSources);
     }
 
+    /// <summary>Back to an empty world, e.g. on leaving a game, so the next one starts at wave 1.</summary>
+    public void ResetWorld()
+    {
+        foreach (var kvp in zombies)
+        {
+            if (kvp.Value != null)
+                Destroy(kvp.Value.gameObject);
+        }
+
+        zombies.Clear();
+        waveNumber = 0;
+        nextZombieId = 1;
+        waveInProgress = false;
+        nextWaveTime = Time.time + delayBeforeFirstWave;
+    }
+
     public bool TryGetFlowDirection(Vector2 worldPosition, out Vector2 direction)
     {
         direction = Vector2.zero;

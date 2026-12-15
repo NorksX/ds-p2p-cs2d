@@ -74,6 +74,8 @@ public static class MessageSerializer
                 return new ShootEventMessage();
             case MessageType.ZombieState:
                 return new ZombieStateMessage();
+            case MessageType.ScoreTable:
+                return new ScoreTableMessage();
             case MessageType.Heartbeat:
                 return new Heartbeat();
             case MessageType.SessionRoster:

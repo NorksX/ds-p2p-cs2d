@@ -14,8 +14,24 @@ public struct DiscoveredHost
     public int maxPlayers;
     public float lastSeen;
 
+    // Internet lobbies only (OnlineLobby); null/0 for LAN hosts.
+    public string lobbyId;
+    public byte hostNat;
+
+    public string hostId;          // LAN only: equals the lobbyId of the same lobby online
+
+    // Both kinds.
+    public string name;            // lobby name
+    public string hostName;
+    public bool hasPassword;
+    public int secondsRunning;     // as of lastSeen; -1 = unknown
+    public int pingMs;             // -1 = unknown
+    public bool pingIsEstimate;    // online: our RTT to the server + the host's
+
+    public bool IsOnline => !string.IsNullOrEmpty(lobbyId);
     public bool IsFull => players >= maxPlayers;
     public string Endpoint => $"{address}:{port}";
+    public int MinutesRunning => secondsRunning < 0 ? -1 : (int)((secondsRunning + Time.time - lastSeen) / 60f);
 }
 
 /// <summary>
@@ -40,6 +56,8 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
 
     private NetManager manager;
     private bool boundAsHost;
+    private float nextBindAt;
+    private const float BindRetrySeconds = 5f;
     private readonly NetDataWriter writer = new NetDataWriter();
     private readonly Dictionary<string, DiscoveredHost> found = new Dictionary<string, DiscoveredHost>();
     private readonly List<string> staleHosts = new List<string>();
@@ -70,7 +88,7 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
         bool shouldHost = NetworkManager.Instance != null && NetworkManager.Instance.IsHost;
 
         // Rebind when the role changes - this is why discovery is kept connectionless.
-        if (manager == null || shouldHost != boundAsHost)
+        if ((manager == null || shouldHost != boundAsHost) && Time.unscaledTime >= nextBindAt)
             Rebind(shouldHost);
 
         manager?.PollEvents();
@@ -84,7 +102,8 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
         manager = new NetManager(this)
         {
             UnconnectedMessagesEnabled = true,
-            BroadcastReceiveEnabled = true
+            BroadcastReceiveEnabled = true,
+            ReuseAddress = asHost // several hosts on one PC share the port; broadcasts reach all of them
         };
 
         // Host owns the well-known port; a searching client just needs any port.
@@ -92,11 +111,12 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
 
         if (!started)
         {
-            // Usually another instance on this machine already holds the port. Not fatal:
-            // whoever holds it is answering, and we can still search from an ephemeral port.
+            // Not fatal: we can still search from an ephemeral port.
             Debug.LogWarning($"[LanDiscovery] Could not bind {(asHost ? discoveryPort.ToString() : "an ephemeral port")}; retrying as searcher");
+            manager.ReuseAddress = false;
             manager.Start();
             boundAsHost = false;
+            nextBindAt = Time.unscaledTime + BindRetrySeconds;
             return;
         }
 
@@ -111,6 +131,7 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
 
         writer.Reset();
         writer.Put(RequestTag);
+        writer.Put(System.Diagnostics.Stopwatch.GetTimestamp()); // echoed in the answer: the ping column
 
         if (!manager.SendBroadcast(writer, discoveryPort))
             Debug.LogWarning("[LanDiscovery] Broadcast failed");
@@ -145,7 +166,8 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
 
         if (tag == RequestTag)
         {
-            AnswerSearch(remoteEndPoint);
+            reader.TryGetLong(out long stamp);
+            AnswerSearch(remoteEndPoint, stamp);
             return;
         }
 
@@ -153,9 +175,10 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
             RecordHost(remoteEndPoint, reader);
     }
 
-    private void AnswerSearch(IPEndPoint asker)
+    private void AnswerSearch(IPEndPoint asker, long stamp)
     {
-        if (NetworkManager.Instance == null || !NetworkManager.Instance.IsHost)
+        NetworkManager nm = NetworkManager.Instance;
+        if (nm == null || !nm.IsHost)
             return;
 
         writer.Reset();
@@ -163,9 +186,15 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
 
         // The real game port, which is NOT the discovery port and NOT necessarily gamePort:
         // a migrated host is still on the ephemeral port it bound as a client.
-        writer.Put(NetworkManager.Instance.LocalPort);
-        writer.Put(NetworkManager.Instance.Roster.Count);
-        writer.Put(NetworkManager.Instance.MaxPlayers);
+        writer.Put(nm.LocalPort);
+        writer.Put(nm.Roster.Count);
+        writer.Put(nm.MaxPlayers);
+        writer.Put(stamp);
+        writer.Put(OnlineProtocol.ClipName(nm.SessionLobbyName));
+        writer.Put(OnlineProtocol.ClipName(nm.LocalUsername));
+        writer.Put(nm.HasPassword);
+        writer.Put(nm.SecondsRunning); // an age, not a time: the two clocks are unrelated
+        writer.Put(nm.LocalPlayerId);
 
         manager.SendUnconnectedMessage(writer, asker);
     }
@@ -182,6 +211,16 @@ public class LanDiscovery : MonoBehaviour, INetEventListener
                 maxPlayers = reader.GetInt(),
                 lastSeen = Time.time
             };
+
+            // Round trip of our own FIND, so it includes up to a frame of polling at each end -
+            // the same as the in-game RTT probes.
+            long stamp = reader.GetLong();
+            host.pingMs = stamp == 0 ? -1 : (int)((System.Diagnostics.Stopwatch.GetTimestamp() - stamp) * 1000 / System.Diagnostics.Stopwatch.Frequency);
+            host.name = reader.GetString();
+            host.hostName = reader.GetString();
+            host.hasPassword = reader.GetBool();
+            host.secondsRunning = reader.GetInt();
+            host.hostId = reader.GetString();
 
             // Log only on first sight - the source address is whichever adapter the host
             // answered from, which on a machine with a VPN adapter may not be reachable.

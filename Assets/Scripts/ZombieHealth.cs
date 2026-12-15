@@ -13,9 +13,13 @@ public class ZombieHealth : MonoBehaviour
 
     // Host only. Clients receive health in the zombie state instead of computing it, so a
     // client cannot kill a zombie that is still alive on the host.
-    public void TakeDamage(int amount)
+    public void TakeDamage(int amount, string attackerId = null)
     {
         if (NetworkManager.Instance != null && !NetworkManager.Instance.IsHost)
+            return;
+
+        // Destroy lands at end of frame; a second hit this frame must not credit a second kill.
+        if (currentHealth <= 0)
             return;
 
         currentHealth -= amount;
@@ -23,6 +27,9 @@ public class ZombieHealth : MonoBehaviour
 
         if (currentHealth <= 0)
         {
+            if (NetworkManager.Instance != null)
+                NetworkManager.Instance.Scores.CreditKill(attackerId);
+
             Die();
         }
     }

@@ -104,6 +104,7 @@ public class HostQualityMonitor
 
             writer.Reset();
             writer.Put(PingTag);
+            writer.Put(OnlineProtocol.GameKey);
             writer.Put(owner.LocalPlayerId);
             writer.Put(stamp);
 
@@ -118,6 +119,10 @@ public class HostQualityMonitor
         try
         {
             tag = reader.GetString();
+
+            // The answer names every player and is bigger than the question: not for strangers.
+            if (reader.GetString() != OnlineProtocol.GameKey)
+                return;
         }
         catch (Exception)
         {
@@ -139,6 +144,7 @@ public class HostQualityMonitor
 
             writer.Reset();
             writer.Put(PongTag);
+            writer.Put(OnlineProtocol.GameKey);
             writer.Put(owner.LocalPlayerId);
             writer.Put(stamp);
 
@@ -237,6 +243,12 @@ public class HostQualityMonitor
         }
 
         return stats;
+    }
+
+    /// <summary>Our smoothed RTT (EstimatedRtt) to a participant in ms; -1 before the first reply.</summary>
+    public float EstimatedRttTo(string playerId)
+    {
+        return playerId != null && local.TryGetValue(playerId, out RttStats stats) && stats.HasEstimate ? stats.EstimatedRtt : -1f;
     }
 
 //costs

@@ -38,6 +38,10 @@ public class PlayerHealth : MonoBehaviour
         {
             respawnAt = Time.time + respawnDelay;
             Debug.Log($"[Health] {name} died, respawning in {respawnDelay}s");
+
+            NetworkedPlayer networked = GetComponent<NetworkedPlayer>();
+            if (networked != null && NetworkManager.Instance != null)
+                NetworkManager.Instance.Scores.CountDeath(networked.playerId);
         }
     }
 

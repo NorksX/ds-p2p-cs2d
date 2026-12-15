@@ -41,7 +41,8 @@ public struct HostOptions
 }
 
 /// <summary>
-/// STAND-IN until part 6 (the real file is on testing). The only networking API the menus and HUD use: hosting, the lobby list, joining,
+/// Online parts (lobby server, relay path, metrics) come in part 6; until then LAN only.
+/// The only networking API the menus and HUD use: hosting, the lobby list, joining,
 /// leaving and the scoreboard. Keeps the UI independent of NetworkManager's internals.
 ///
 /// Passwords travel in plaintext inside the join request (and to session members in the
@@ -53,41 +54,66 @@ public static class GameSession
     /// <summary>Main thread. Reason text for the player, e.g. "Wrong password", "Lobby is full", "Could not reach host".</summary>
     public static event Action<string> JoinFailed;
 
-    private static string playerName = "";
+    // Values set before NetworkManager existed; handed over when it does.
+    private static string pendingPlayerName;
 
     private static readonly List<DiscoveredHost> scratch = new List<DiscoveredHost>();
+
+    // Last listing per key, so a lobby that dropped out of a stale list can still be joined;
+    // a host that is really gone then fails with a proper reason.
     private static readonly Dictionary<string, DiscoveredHost> lastListed = new Dictionary<string, DiscoveredHost>();
 
     private static NetworkManager Net => NetworkManager.Instance;
 
-    // Stand-in: kept here only; NetworkManager.SetUsername arrives in part 4.
+    /// <summary>
+    /// Name in the roster and the join request; max 24 characters, need not be unique. Applies
+    /// from the next host or join. -username on the command line wins (see PlayerNameLocked).
+    /// </summary>
     public static string PlayerName
     {
-        get => playerName;
-        set => playerName = value?.Trim() ?? "";
+        get
+        {
+            FlushPendingName();
+            return Net != null ? Net.LocalUsername : pendingPlayerName ?? "";
+        }
+        set
+        {
+            pendingPlayerName = OnlineProtocol.ClipName(value);
+            FlushPendingName();
+        }
     }
 
-    public static bool PlayerNameLocked => false;
+    /// <summary>True when -username was given: setting PlayerName then has no effect.</summary>
+    public static bool PlayerNameLocked => Net != null && Net.UsernameFromCommandLine;
 
-    // Stand-in: no lobby server until part 6.
-    public static string ServerAddress { get => ""; set { } }
-    public static bool ServerAddressLocked => false;
+    /// <summary>
+    /// Rendezvous server as "host" or "host:port"; empty = LAN only. Applies at once in the menu;
+    /// set during a game it applies after leaving. -rendezvous on the command line wins.
+    /// </summary>
+    public static string ServerAddress { get => ""; set { } } // part 6
+
+    /// <summary>True when -rendezvous was given: setting ServerAddress then has no effect.</summary>
+    public static bool ServerAddressLocked => false; // part 6
 
     public static ConnectionState State => Net != null ? Net.State : ConnectionState.Disconnected;
     public static bool IsHost => Net != null && Net.IsHost;
-    public static bool IsJoining => State == ConnectionState.ConnectingToLobby;
 
+    /// <summary>A join is in flight: waiting for the lobby server's introduction or for the host to accept.</summary>
+    public static bool IsJoining => State == ConnectionState.ConnectingToLobby; // part 6: or OnlineLobby is joining
+
+    /// <summary>True once the local player is spawned (in a game, as host or client).</summary>
     public static bool InGame =>
         Net != null && PlayerSpawner.Instance != null && PlayerSpawner.Instance.GetPlayer(Net.LocalPlayerId) != null;
 
-    // Stand-in: lobby names arrive in part 4.
-    public static string CurrentLobbyName => "";
+    /// <summary>Name of the game we are in; "" in the menu.</summary>
+    public static string CurrentLobbyName => Net != null && Net.State != ConnectionState.Disconnected ? Net.SessionLobbyName : "";
 
+    /// <summary>Player limit of the game we are in (or would host).</summary>
     public static int MaxPlayers => Net != null ? Net.MaxPlayers : 4;
 
-    public static string ConnectionSummary => "LAN only";
+    /// <summary>One line for the scoreboard footer, e.g. "Online - 1.2.3.4:5000 - cone NAT (direct P2P)" or "LAN only".</summary>
+    public static string ConnectionSummary => "LAN only"; // part 6
 
-    // Stand-in: lobby name and password are ignored until part 4.
     public static bool Host(HostOptions options, out string error)
     {
         error = null;
@@ -99,6 +125,7 @@ public static class GameSession
 
         if (!string.IsNullOrWhiteSpace(options.playerName))
             PlayerName = options.playerName;
+        FlushPendingName();
 
         if (Net.State != ConnectionState.Disconnected)
         {
@@ -107,7 +134,7 @@ public static class GameSession
         }
 
         int port = options.port > 0 ? options.port : DefaultPort;
-        if (!Net.HostLobby(port))
+        if (!Net.HostLobby(port, options.lobbyName, options.password))
         {
             error = $"Could not host on port {port} - is it in use?";
             return false;
@@ -131,22 +158,24 @@ public static class GameSession
         {
             into.Add(new LobbyListing
             {
-                key = host.Endpoint,
-                isOnline = false,
-                lobbyName = host.Endpoint,
-                hostName = "",
-                hasPassword = false,
+                key = KeyOf(host),
+                isOnline = host.IsOnline,
+                lobbyName = !string.IsNullOrEmpty(host.name) ? host.name : host.Endpoint,
+                hostName = host.hostName ?? "",
+                hasPassword = host.hasPassword,
                 players = host.players,
                 maxPlayers = host.maxPlayers,
-                pingMs = -1,
-                pingIsEstimate = false,
-                minutesRunning = -1,
+                pingMs = host.pingMs,
+                pingIsEstimate = host.pingIsEstimate,
+                minutesRunning = host.MinutesRunning,
             });
         }
     }
 
+    /// <summary>Join a row of the browser. Failures arrive through <see cref="JoinFailed"/>.</summary>
     public static void Join(string lobbyKey, string password)
     {
+        FlushPendingName();
         CollectHosts();
 
         if (string.IsNullOrEmpty(lobbyKey) || !lastListed.TryGetValue(lobbyKey, out DiscoveredHost host))
@@ -155,10 +184,11 @@ public static class GameSession
             return;
         }
 
-        if (Net != null)
-            Net.JoinLobby(host.address, host.port);
+        if (Net != null) // part 6: Metrics.JoinStarted, and online lobbies join through OnlineLobby
+            Net.JoinLobby(host.address, host.port, password);
     }
 
+    /// <summary>Join by address: "1.2.3.4" with a port, or "host:port" with port &lt;= 0. LAN or a forwarded port.</summary>
     public static void JoinDirect(string address, int port, string password)
     {
         if (Net == null)
@@ -167,6 +197,7 @@ public static class GameSession
             return;
         }
 
+        FlushPendingName();
         address = address?.Trim() ?? "";
 
         int colon = address.LastIndexOf(':');
@@ -182,22 +213,28 @@ public static class GameSession
             return;
         }
 
-        Net.JoinLobby(address, port > 0 ? port : DefaultPort);
+        Net.JoinLobby(address, port > 0 ? port : DefaultPort, password);
     }
 
+    /// <summary>
+    /// Back to the menu: despawns everything, state Disconnected, ready to host or join again.
+    /// If we were host, the others elect a new host and carry on.
+    /// </summary>
     public static void Leave()
     {
         if (Net != null)
             Net.LeaveLobby();
     }
 
-    // Stand-in: sending logs arrives in part 6.
+    /// <summary>
+    /// Send this PC's measurements (metrics.log) to the lobby server's log. Takes a few seconds;
+    /// <paramref name="status"/> gets a line for the player and whether it is still sending.
+    /// </summary>
     public static void SendLogs(Action<string, bool> status)
     {
-        status("Not connected to the server.", false);
+        status("Not connected to the server.", false); // part 6
     }
 
-    // Stand-in: kills, deaths and ping arrive in part 4, the path in part 6.
     public static void GetPlayers(List<PlayerRow> into)
     {
         into.Clear();
@@ -207,16 +244,18 @@ public static class GameSession
         foreach (RosterEntry entry in Net.Roster)
         {
             bool isLocal = entry.playerId == Net.LocalPlayerId;
+            ScoreEntry score = Net.Scores.Get(entry.playerId);
+
             into.Add(new PlayerRow
             {
                 playerId = entry.playerId,
                 name = entry.username,
                 isHost = entry.playerId == Net.CurrentHostId,
                 isLocal = isLocal,
-                kills = 0,
-                deaths = 0,
-                pingMs = -1,
-                path = isLocal ? "" : "LAN",
+                kills = score.kills,
+                deaths = score.deaths,
+                pingMs = isLocal ? -1 : Net.GetPingMs(entry.playerId),
+                path = isLocal ? "" : "LAN", // part 6: Direct / Relayed
             });
         }
     }
@@ -225,6 +264,16 @@ public static class GameSession
 
     private static int DefaultPort => Net != null && Net.Config != null ? Net.Config.gamePort : 7777;
 
+    private static void FlushPendingName()
+    {
+        if (pendingPlayerName == null || Net == null)
+            return;
+        Net.SetUsername(pendingPlayerName);
+        pendingPlayerName = null;
+    }
+
+    private static string KeyOf(DiscoveredHost host) => host.IsOnline ? host.lobbyId : host.Endpoint;
+
     private static void CollectHosts()
     {
         scratch.Clear();
@@ -232,6 +281,6 @@ public static class GameSession
             scratch.AddRange(LanDiscovery.Instance.Hosts);
 
         foreach (DiscoveredHost host in scratch)
-            lastListed[host.Endpoint] = host;
+            lastListed[KeyOf(host)] = host;
     }
 }

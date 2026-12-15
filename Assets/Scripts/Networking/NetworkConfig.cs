@@ -16,11 +16,14 @@ public class NetworkConfig : ScriptableObject
     public int fullStateInterval = 500;
 
     [Tooltip("How often to send heartbeats (milliseconds)")]
-    public int heartbeatInterval = 2000;
+    public int heartbeatInterval = 200;
 
     [Header("Timeouts")]
     [Tooltip("Connection attempt timeout, and LiteNetLib's own DisconnectTimeout (milliseconds)")]
     public int connectionTimeout = 5000;
+
+    [Tooltip("Host silence after which clients elect a new one (milliseconds)")]
+    public int hostTimeout = 5000;
 
     [Header("Player Settings")]
     [Tooltip("Maximum players per lobby")]
