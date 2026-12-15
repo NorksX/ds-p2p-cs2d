@@ -39,11 +39,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     private HostQualityMonitor quality;
     private readonly List<string> meshPeersToDrop = new List<string>();
 
-    public bool isHost = false;
+    private bool isHost;
 
-    // Events
-    public event Action<PeerInfo> OnPeerJoined;
-    public event Action<PeerInfo> OnPeerLeft;
     public event Action<INetworkMessage, NetPeer> OnMessageReceived;
     
     // Properties
@@ -165,8 +162,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         if (peer == null || !playerIdByNetPeer.TryGetValue(peer.Id, out string playerId))
             return null;
 
-        peers.TryGetValue(playerId, out PeerInfo info);
-        return info;
+        // Ids are reused, so the link itself has to match.
+        return peers.TryGetValue(playerId, out PeerInfo info) && info.netPeer == peer ? info : null;
     }
 
 //roster
@@ -483,9 +480,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     private float lastRosterResyncTime = 0f;
     private float connectAttemptDeadline = 0f;
     private string lastLoggedRosterSignature = "";
-    private const float HOST_TIMEOUT = 5.0f;
-
-    private float HeartbeatInterval => config != null ? config.heartbeatInterval / 1000f : 0.5f;
+    private float HostTimeout => config != null ? config.hostTimeout / 1000f : 5f;
+    private float HeartbeatInterval => config != null ? config.heartbeatInterval / 1000f : 0.2f;
     private float RosterResyncInterval => config != null ? config.fullStateInterval / 1000f : 0.5f;
 
     private void Update()
@@ -540,25 +536,31 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     
     private void SendHeartbeat()
     {
-        Heartbeat msg = new Heartbeat();
+        byte[] data = MessageSerializer.Serialize(new Heartbeat());
 
         // Transport-level list, so unidentified mesh connections are covered too.
         foreach (var peer in netManager.ConnectedPeerList)
-        {
-            SendMessage(msg, (NetPeer)peer, DeliveryMethod.Unreliable);
-        }
+            ((NetPeer)peer).Send(data, DeliveryMethod.Unreliable);
     }
     
     // Only the host's silence means anything - a quiet mesh peer used to trigger a
     // false host failure and a spurious election.
     private void CheckHostTimeout()
     {
-        if (state == ConnectionState.HostMigration) return;
         if (string.IsNullOrEmpty(currentHostId)) return;
 
         if (!peers.TryGetValue(currentHostId, out PeerInfo host)) return;
 
-        if (Time.time - host.lastHeartbeatReceiveTime > HOST_TIMEOUT)
+        if (state == ConnectionState.HostMigration)
+        {
+            // The host had only stalled (a dragged window, a long pause) and is talking again.
+            // Go back to it, or the session splits around a host that never left.
+            if (host.lastHeartbeatReceiveTime > migrationBeganAt)
+                ResumeWithCurrentHost();
+            return;
+        }
+
+        if (Time.time - host.lastHeartbeatReceiveTime > HostTimeout)
         {
             Debug.LogError($"[NetworkManager] HOST TIMEOUT: last heard {Time.time - host.lastHeartbeatReceiveTime:F1}s ago");
 
@@ -566,14 +568,14 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         }
     }
     
-    // Election state
-    private int receivedVotes = 0;
+    // Election state. Votes are kept per voter, so a repeated or late yes counts once.
+    private readonly HashSet<string> votesForUs = new HashSet<string>();
     private bool isCandidate = false;
     private Coroutine migrationRoutine;
+    private float migrationBeganAt;
 
     // Set while an election is replacing a host that is still alive. It changes who counts as
     // a participant: a dead host is gone, a challenged one is still a voter.
-    private bool migrationIsProactive;
     private bool proactiveElectionActive;
     private Coroutine proactiveRoutine;
 
@@ -611,9 +613,9 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         proactiveElectionActive = false;
 
         state = ConnectionState.HostMigration;
+        migrationBeganAt = Time.time;
         Metrics.HostLost(hostSilentFor);
-        migrationIsProactive = false;
-        receivedVotes = 0;
+        votesForUs.Clear();
         isCandidate = false;
 
         if (migrationRoutine != null)
@@ -650,7 +652,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
                 yield break;
 
             Debug.LogWarning($"[HostMigration] Round {round} produced no host, retrying");
-            receivedVotes = 0;
+            votesForUs.Clear();
             isCandidate = false;
         }
 
@@ -666,7 +668,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
             // Skip a dead host. A challenged live one is still a participant and a voter, and
             // we already hold a link to it, so ContainsKey below skips it anyway.
-            if (!migrationIsProactive && entry.playerId == currentHostId) continue;
+            if (!proactiveElectionActive && entry.playerId == currentHostId) continue;
 
             if (peers.ContainsKey(entry.playerId)) continue;
 
@@ -680,16 +682,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     // reach - which is how the old version could deadlock.
     private int CountReachableParticipants()
     {
-        int count = 1; // ourselves
-
-        foreach (var entry in roster)
-        {
-            if (entry.playerId == localPlayerId) continue;
-            if (!migrationIsProactive && entry.playerId == currentHostId) continue;
-            if (peers.ContainsKey(entry.playerId)) count++;
-        }
-
-        return count;
+        BuildReachable(electionVoters);
+        return electionVoters.Count;
     }
 
     // Everyone in the roster except the dead host, connected or not.
@@ -715,7 +709,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         foreach (var entry in roster)
         {
             if (entry.playerId == localPlayerId) continue;
-            if (!migrationIsProactive && entry.playerId == currentHostId) continue;
+            if (!proactiveElectionActive && entry.playerId == currentHostId) continue;
             if (!peers.ContainsKey(entry.playerId)) continue;
 
             into.Add(entry.playerId);
@@ -750,11 +744,11 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         foreach (string id in electionVoters)
         {
             // A live host being challenged cannot stand to replace itself.
-            if (migrationIsProactive && id == currentHostId) continue;
+            if (proactiveElectionActive && id == currentHostId) continue;
             electionPool.Add(id);
         }
 
-        if (round > 1 && !migrationIsProactive)
+        if (round > 1 && !proactiveElectionActive)
             return LowestId(electionPool);
 
         return quality.PickByAggregateCost(electionPool, electionVoters, 1) ?? LowestId(electionPool);
@@ -765,15 +759,16 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         string candidate = ChooseCandidate(round);
         bool amIBestCandidate = candidate == localPlayerId;
 
-        Debug.Log($"[HostMigration] Round {round}: reachable={CountReachableParticipants()}, candidate={candidate}, me={amIBestCandidate}, proactive={migrationIsProactive}");
+        Debug.Log($"[HostMigration] Round {round}: reachable={CountReachableParticipants()}, candidate={candidate}, me={amIBestCandidate}, proactive={proactiveElectionActive}");
 
         if (!amIBestCandidate)
             return;
 
         isCandidate = true;
-        receivedVotes = 1; // a candidate votes for itself
+        votesForUs.Clear();
+        votesForUs.Add(localPlayerId); // a candidate votes for itself
 
-        HostElectionRequest req = new HostElectionRequest(localPlayerId, round, migrationIsProactive);
+        HostElectionRequest req = new HostElectionRequest(localPlayerId, round, proactiveElectionActive);
         SendMessageToAll(req, DeliveryMethod.ReliableOrdered);
 
         CheckElectionVictory();
@@ -781,6 +776,11 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
     private void HandleHostElectionRequest(HostElectionRequest request, NetPeer peer)
     {
+        // A host that is being replaced as dead has no say; it learns the result when the
+        // winner closes its link.
+        if (isHost && !request.proactive)
+            return;
+
         bool accepted;
 
         if (request.proactive)
@@ -822,7 +822,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             // Never rank ourselves: our cost to ourselves is zero, so including it would make
             // every peer prefer itself and no candidate could ever collect a vote.
             if (id == localPlayerId) continue;
-            if (migrationIsProactive && id == currentHostId) continue;
+            if (proactiveElectionActive && id == currentHostId) continue;
             electionPool.Add(id);
         }
 
@@ -835,25 +835,29 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         if (!isCandidate || !response.accepted || response.candidateId != localPlayerId)
             return;
 
-        receivedVotes++;
+        votesForUs.Add(response.voterId);
         CheckElectionVictory();
     }
 
     private void CheckElectionVictory()
     {
-        int totalVoters = CountReachableParticipants();
-        int threshold = totalVoters / 2;
+        // A live host steps down only for a claimant it voted for itself (HandleHostClaim).
+        // Claiming on a majority without its yes would leave two hosts.
+        if (proactiveElectionActive && !votesForUs.Contains(currentHostId))
+            return;
 
-        if (receivedVotes > threshold)
+        int totalVoters = CountReachableParticipants();
+
+        if (votesForUs.Count > totalVoters / 2)
         {
-            Debug.Log($"[HostMigration] Election won with {receivedVotes}/{totalVoters} votes");
+            Debug.Log($"[HostMigration] Election won with {votesForUs.Count}/{totalVoters} votes");
             ClaimHostRole();
         }
     }
     
     private void ClaimHostRole()
     {
-        bool proactive = migrationIsProactive;
+        bool proactive = proactiveElectionActive;
 
         Debug.Log($"[HostMigration] CLAIMING HOST ROLE (proactive={proactive})...");
 
@@ -864,7 +868,6 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         StopProactiveRoutine();
 
         proactiveElectionActive = false;
-        migrationIsProactive = false;
         grantedProactiveVoteTo = null;
 
         isHost = true;
@@ -873,9 +876,10 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         state = ConnectionState.InLobby;
 
         // A failed host is gone and must leave the roster. A host that merely stepped down is
-        // still connected and becomes an ordinary client, so it stays.
+        // still connected and becomes an ordinary client, so it stays. The link is closed too:
+        // a host that had only stalled would otherwise go on hosting a session nobody is in.
         if (!proactive && !string.IsNullOrEmpty(previousHostId))
-            UnregisterPeer(previousHostId);
+            DisconnectAndForget(previousHostId);
 
         foreach (var p in peers.Values)
             p.isHost = false;
@@ -914,6 +918,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         if (message.newHostId == localPlayerId)
             return;
 
+        bool steppedDown = isHost;
         if (isHost)
         {
             // Stepping down while alive is only ever allowed for a claimant we voted for.
@@ -937,49 +942,82 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         }
 
         Debug.Log($"[HostMigration] Received host claim from {message.newHostId}");
+        AcceptNewHost(message.newHostId, sender, steppedDown);
+    }
 
+    // Also reached from a new host's answer to our identity, which is all a survivor gets when
+    // its link to the winner came up after the claim had been sent.
+    private void AcceptNewHost(string newHostId, NetPeer link, bool steppedDown)
+    {
         isCandidate = false;
         StopMigrationRoutine();
         StopProactiveRoutine();
 
         proactiveElectionActive = false;
-        migrationIsProactive = false;
         grantedProactiveVoteTo = null;
 
-        // Drop the previous host, then promote the claimant. Keyed by playerId, so this no
-        // longer needs the old re-keying dance against connection-local NetPeer ids.
-        if (!string.IsNullOrEmpty(currentHostId) && currentHostId != message.newHostId)
-        {
-            // UnregisterPeer only clears bookkeeping. When the old host is still alive its
-            // socket has to be closed explicitly, or the link leaks for the rest of the session.
-            if (message.proactive && peers.TryGetValue(currentHostId, out PeerInfo oldHost) && oldHost.netPeer != null)
-                oldHost.netPeer.Disconnect();
+        // Drop the previous host, alive or not, then promote the new one.
+        if (!string.IsNullOrEmpty(currentHostId) && currentHostId != newHostId)
+            DisconnectAndForget(currentHostId);
 
-            UnregisterPeer(currentHostId);
-        }
-
-        RosterEntry entry = FindRosterEntry(message.newHostId);
+        RosterEntry entry = FindRosterEntry(newHostId);
         int slot = entry != null ? entry.spawnSlot : 0;
         string username = entry != null ? entry.username : "NewHost";
 
-        PeerInfo newHostInfo = RegisterPeer(message.newHostId, username, slot, sender);
+        PeerInfo newHostInfo = RegisterPeer(newHostId, username, slot, link);
         newHostInfo.isHost = true;
         newHostInfo.lastHeartbeatReceiveTime = Time.time;
 
-        currentHostId = message.newHostId;
+        currentHostId = newHostId;
         state = ConnectionState.InLobby;
 
-        DropMeshPeers();
+        // Our former clients close their own links to us when the claim reaches them. Closing
+        // them here as well raced the claim and sent them into a failure election.
+        DropMeshPeers(closeNow: !steppedDown);
         quality.NoteMigration();
 
         Metrics.HostReplaced(becameHost: false);
 
-        Debug.Log($"[HostMigration] Accepted {message.newHostId} as host. Resuming.");
+        Debug.Log($"[HostMigration] Accepted {newHostId} as host. Resuming.");
+    }
+
+    // The host was heard from again before anyone replaced it.
+    private void ResumeWithCurrentHost()
+    {
+        Debug.LogWarning($"[HostMigration] Host {currentHostId} is back - cancelling the election");
+
+        StopMigrationRoutine();
+        isCandidate = false;
+        votesForUs.Clear();
+        state = ConnectionState.InLobby;
+
+        DropMeshPeers(); // currentHostId is unchanged, so only the links dialled for the vote go
+        Metrics.HostBack();
+    }
+
+    // UnregisterPeer only clears bookkeeping; a live link has to be closed as well.
+    private void DisconnectAndForget(string playerId)
+    {
+        if (peers.TryGetValue(playerId, out PeerInfo info) && info.netPeer != null)
+            info.netPeer.Disconnect();
+
+        UnregisterPeer(playerId);
+    }
+
+    // Closes a link nobody has claimed by then: a stranger that never sent a join request, or
+    // a former client of ours that never heard the new host's claim. Closing it sends that
+    // client looking for the new host itself.
+    private IEnumerator CloseIfUnused(NetPeer link, float after)
+    {
+        yield return new WaitForSeconds(after);
+
+        if (link.ConnectionState == LiteNetLib.ConnectionState.Connected && FindPeer(link) == null)
+            link.Disconnect();
     }
 
     // Migration dials everyone into a mesh; once a host exists we go back to a star, so a
     // later migration starts from a clean slate instead of a half-connected graph.
-    private void DropMeshPeers()
+    private void DropMeshPeers(bool closeNow = true)
     {
         meshPeersToDrop.Clear();
 
@@ -991,10 +1029,16 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
         foreach (string playerId in meshPeersToDrop)
         {
-            if (peers.TryGetValue(playerId, out PeerInfo info) && info.netPeer != null)
-                info.netPeer.Disconnect();
+            if (closeNow)
+            {
+                DisconnectAndForget(playerId);
+                continue;
+            }
 
+            NetPeer link = peers[playerId].netPeer;
             UnregisterPeer(playerId);
+            if (link != null)
+                StartCoroutine(CloseIfUnused(link, ConnectTimeoutSeconds));
         }
     }
 
@@ -1029,8 +1073,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         Debug.Log($"[Proactive] Host {currentHostId} is far worse placed than us - standing for election");
 
         proactiveElectionActive = true;
-        migrationIsProactive = true;
-        receivedVotes = 0;
+        votesForUs.Clear();
         isCandidate = false;
 
         proactiveRoutine = StartCoroutine(RunProactiveElection());
@@ -1066,9 +1109,8 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         StopProactiveRoutine();
 
         proactiveElectionActive = false;
-        migrationIsProactive = false;
         isCandidate = false;
-        receivedVotes = 0;
+        votesForUs.Clear();
         grantedProactiveVoteTo = null;
 
         // currentHostId never changed, so this drops exactly the links dialled for the vote
@@ -1084,23 +1126,6 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     }
     
 //api
-
-    /// <summary>
-    /// Host a new lobby
-    /// </summary>
-    public bool HostLobby()
-    {
-        return HostLobby(config != null ? config.gamePort : 7777);
-    }
-
-    /// <summary>
-    /// Host on an explicit port, so several instances can host on one machine - the default
-    /// port is already taken by the first of them.
-    /// </summary>
-    public bool HostLobby(int port)
-    {
-        return HostLobby(port, "", "");
-    }
 
     /// <summary>Host with a lobby name (empty = "{username}'s game") and a password (empty = open).</summary>
     public bool HostLobby(int port, string lobbyName, string password)
@@ -1128,6 +1153,7 @@ public class NetworkManager : MonoBehaviour, INetEventListener
                 ZombieSpawner.Instance.ResetWorld();
 
             isHost = true;
+            claimedHostAt = float.NegativeInfinity;
             localSpawnSlot = 0;
             currentHostId = localPlayerId;
             state = ConnectionState.InLobby;
@@ -1143,14 +1169,6 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         return success;
     }
     
-    /// <summary>
-    /// Join an existing lobby
-    /// </summary>
-    public bool JoinLobby(string hostAddress, int hostPort)
-    {
-        return JoinLobby(hostAddress, hostPort, "");
-    }
-
     /// <summary>
     /// Dial a host. Any failure - refused, unreachable, timed out - ends in Disconnected and is
     /// reported through GameSession.JoinFailed.
@@ -1268,10 +1286,9 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         StopMigrationRoutine();
         StopProactiveRoutine();
         proactiveElectionActive = false;
-        migrationIsProactive = false;
         grantedProactiveVoteTo = null;
         isCandidate = false;
-        receivedVotes = 0;
+        votesForUs.Clear();
 
         StopSocket();
         quality.ResetAll();
@@ -1337,8 +1354,10 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
         if (isHost)
         {
-            // Identity and capacity are settled in HandleJoinLobbyRequest, which is the
-            // first point at which we know who this connection actually belongs to.
+            // Identity, password and capacity are settled in HandleJoinLobbyRequest, the first
+            // point at which we know who this connection belongs to. A link that never gets
+            // that far is closed rather than kept on heartbeats for good.
+            StartCoroutine(CloseIfUnused(peer, ConnectTimeoutSeconds));
             return;
         }
 
@@ -1355,17 +1374,15 @@ public class NetworkManager : MonoBehaviour, INetEventListener
                 Debug.Log($"[HostMigration] Mesh peer resolved to {entry.playerId} ({entry.username})");
             }
 
-            // Identify ourselves regardless of whether the endpoint matched. Inferring identity
-            // from an address is fragile, and a mesh peer that never registers gets dialled
-            // again every retry round - which is the reconnect spam.
-            // The session password, because the peer may already have won and will then treat
-            // this as a join.
-            JoinLobbyRequest identity = new JoinLobbyRequest(localPlayerId, localPlayerUsername, netManager.LocalPort, sessionPassword);
-            SendMessage(identity, peer, DeliveryMethod.ReliableOrdered);
-            return;
         }
 
-        JoinLobbyRequest request = new JoinLobbyRequest(localPlayerId, localPlayerUsername, netManager.LocalPort, joinPassword);
+        // Identify ourselves on every link, matched by endpoint or not. Inferring identity from
+        // an address is fragile, and a mesh peer that never registers gets dialled again every
+        // retry round - which is the reconnect spam. Inside a session it carries the session
+        // password: the peer may already have won and will then treat this as a join, and a
+        // former host never typed a join password at all.
+        string password = state == ConnectionState.ConnectingToLobby ? joinPassword : sessionPassword;
+        JoinLobbyRequest request = new JoinLobbyRequest(localPlayerId, localPlayerUsername, netManager.LocalPort, password);
         SendMessage(request, peer, DeliveryMethod.ReliableOrdered);
     }
     
@@ -1395,7 +1412,6 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             bool wasHost = peerInfo.isHost;
 
             UnregisterPeer(disconnectedPlayerId);
-            OnPeerLeft?.Invoke(peerInfo);
 
             if (isHost)
             {
@@ -1574,6 +1590,9 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             case MessageType.HostElectionRequest:
                 return ((HostElectionRequest)message).candidateId == sender;
 
+            case MessageType.HostElectionResponse:
+                return ((HostElectionResponse)message).voterId == sender;
+
             case MessageType.HostClaim:
                 return ((HostClaimMessage)message).newHostId == sender;
 
@@ -1664,13 +1683,12 @@ public class NetworkManager : MonoBehaviour, INetEventListener
 
                 RosterEntry known = FindRosterEntry(request.playerId);
 
-                PeerInfo meshPeer = RegisterPeer(
+                RegisterPeer(
                     request.playerId,
                     request.playerUsername,
                     known != null ? known.spawnSlot : 0,
                     peer);
 
-                meshPeer.listenPort = request.listenPort;
                 Debug.Log($"[HostMigration] Mesh peer identified: {request.playerId}");
             }
 
@@ -1678,8 +1696,9 @@ public class NetworkManager : MonoBehaviour, INetEventListener
         }
 
         // Nobody joins as us, or as a player who is here on another connection.
+        peers.TryGetValue(request.playerId, out PeerInfo current);
         bool idTaken = request.playerId == localPlayerId
-            || (peers.TryGetValue(request.playerId, out PeerInfo current) && current.netPeer != peer
+            || (current != null && current.netPeer != peer
                 && current.netPeer.ConnectionState == LiteNetLib.ConnectionState.Connected);
 
         if (idTaken)
@@ -1688,7 +1707,10 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             return;
         }
 
-        int slot = AllocateSpawnSlot();
+        // A survivor already registered on this link (by its roster endpoint, during the
+        // election) keeps its slot. Allocating would count that slot as taken by itself.
+        bool sameLink = current != null && current.netPeer == peer;
+        int slot = sameLink ? current.assignedPlayerPosition : AllocateSpawnSlot();
 
         if (slot < 0)
         {
@@ -1702,15 +1724,13 @@ public class NetworkManager : MonoBehaviour, INetEventListener
             return;
         }
 
-        PeerInfo peerInfo = RegisterPeer(request.playerId, request.playerUsername, slot, peer);
-        peerInfo.listenPort = request.listenPort;
+        RegisterPeer(request.playerId, request.playerUsername, slot, peer);
 
         JoinLobbyResponse response = new JoinLobbyResponse(true, slot, "", localPlayerId);
         SendMessage(response, peer, DeliveryMethod.ReliableOrdered);
 
         Debug.Log($"Player {request.playerUsername} joined as slot {slot}");
 
-        OnPeerJoined?.Invoke(peerInfo);
         BroadcastRoster();
         Scores.MarkDirty(); // the newcomer needs the table too
     }
@@ -1733,33 +1753,43 @@ public class NetworkManager : MonoBehaviour, INetEventListener
     private void HandleJoinLobbyResponse(JoinLobbyResponse response, NetPeer peer)
     {
         if (isHost) return;
-        
-        if (response.accepted)
-        {
-            // Until the first roster confirms it. Not for a survivor re-accepted by a new host,
-            // whose session password is already the right one.
-            if (state == ConnectionState.ConnectingToLobby)
-                sessionPassword = joinPassword;
 
+        if (!response.accepted)
+        {
+            // Current hosts refuse via the disconnect data; this covers an explicit refusal too.
+            if (state == ConnectionState.ConnectingToLobby)
+                FailJoin(string.IsNullOrEmpty(response.reason) ? Unreachable : response.reason);
+            return;
+        }
+
+        if (state == ConnectionState.ConnectingToLobby)
+        {
+            // Until the first roster confirms it.
+            sessionPassword = joinPassword;
             state = ConnectionState.InLobby;
             connectingPeer = null;
             Metrics.Joined();
-            localSpawnSlot = response.assignedPlayerPosition;
 
             // Track the host as a peer so SendMessageToAll reaches it.
             currentHostId = !string.IsNullOrEmpty(response.hostId) ? response.hostId : "host";
             PeerInfo hostPeerInfo = RegisterPeer(currentHostId, "Host", 0, peer);
             hostPeerInfo.isHost = true;
-
-            Debug.Log($"Joined lobby! Assigned slot: {localSpawnSlot}, host={currentHostId}");
         }
-        else if (state == ConnectionState.ConnectingToLobby)
+        else if (response.hostId != currentHostId && response.hostId == PlayerIdOf(peer))
         {
-            // Current hosts refuse via the disconnect data; this covers an explicit refusal too.
-            FailJoin(string.IsNullOrEmpty(response.reason) ? Unreachable : response.reason);
+            // A survivor whose link to the winner came up after the claim was sent hears of the
+            // new host only through this answer to its identity.
+            AcceptNewHost(response.hostId, peer, steppedDown: false);
         }
+        else
+        {
+            return;
+        }
+
+        localSpawnSlot = response.assignedPlayerPosition;
+        Debug.Log($"Joined lobby! Assigned slot: {localSpawnSlot}, host={currentHostId}");
     }
-    
+
     private void HandlePlayerDisconnected(PlayerDisconnectedMessage message)
     {
         Debug.Log($"[NetworkManager] Received PlayerDisconnected for player {message.playerId}");

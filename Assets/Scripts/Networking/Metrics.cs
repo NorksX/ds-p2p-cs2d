@@ -14,6 +14,7 @@ using UnityEngine;
 ///   rtt        every 10 s, per player: smoothed RTT and the path in use
 ///   migration  the host was lost: ms it had been silent when we noticed, ms until we had a new one
 ///   handover   a live host was replaced by a closer one
+///   host-back  the host had only stalled and was heard again before anyone replaced it
 /// </summary>
 public class Metrics : MonoBehaviour
 {
@@ -87,6 +88,13 @@ public class Metrics : MonoBehaviour
             Write($"migration role={role} silent={Ms(hostSilence)} ms={Ms(Now - migrationStartedAt)}");
         else
             Write($"handover role={role}");
+        migrationStartedAt = -1f;
+    }
+
+    public static void HostBack()
+    {
+        if (migrationStartedAt >= 0f)
+            Write($"host-back silent={Ms(hostSilence)} ms={Ms(Now - migrationStartedAt)}");
         migrationStartedAt = -1f;
     }
 

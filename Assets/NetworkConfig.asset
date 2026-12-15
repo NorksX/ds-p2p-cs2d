@@ -18,6 +18,7 @@ MonoBehaviour:
   fullStateInterval: 500
   heartbeatInterval: 200
   connectionTimeout: 5000
+  hostTimeout: 5000
   maxPlayers: 4
   rttAlpha: 0.125
   rttBeta: 0.25
